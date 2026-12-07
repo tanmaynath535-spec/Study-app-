@@ -3,9 +3,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   BookOpen,
   Bold,
   Check,
@@ -22,9 +20,9 @@ import {
   Highlighter,
   ImagePlus,
   Italic,
-  Lock,
   Minus,
   MoreHorizontal,
+  MousePointerClick,
   MoveUpRight,
   PenLine,
   Plus,
@@ -39,7 +37,6 @@ import {
   Type,
   Underline,
   Undo2,
-  Unlock,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -1167,22 +1164,6 @@ export const NotebookEditor: React.FC = () => {
     [schedulePersistPages]
   );
 
-  const handleShiftElementLayer = useCallback(
-    (pageId: string, elementId: string, direction: 'forward' | 'back') => {
-      const pg = pagesRef.current.find((p) => p.id === pageId);
-      if (!pg) return;
-      const maxZ = pg.elements.reduce((m, x) => Math.max(m, x.zIndex), 0);
-      const minZ = pg.elements.reduce((m, x) => Math.min(m, x.zIndex), 1);
-      handleUpdateElementProps(
-        pageId,
-        elementId,
-        { zIndex: direction === 'forward' ? maxZ + 1 : minZ - 1 },
-        true
-      );
-    },
-    [handleUpdateElementProps]
-  );
-
   const handleDuplicateElement = useCallback(
     (pageId: string, elementId: string) => {
       const pg = pagesRef.current.find((p) => p.id === pageId);
@@ -1660,7 +1641,7 @@ export const NotebookEditor: React.FC = () => {
 
   // Single selected Stroke or Shape inspector in Edit tool
   const activeEditElementTarget = useMemo(() => {
-    if (activeFormatTarget || tool !== 'edit' || selectedIds.length !== 1) return null;
+    if ((tool !== 'edit' && tool !== 'select') || activeFormatTarget || selectedIds.length !== 1) return null;
     const targetId = selectedIds[0];
     for (const pg of pages) {
       const found = pg.elements.find(
@@ -2286,26 +2267,8 @@ export const NotebookEditor: React.FC = () => {
                   ))}
                 </div>
 
-                {/* Layer, Duplicate, Lock/Unlock, Delete */}
+                {/* Duplicate and delete */}
                 <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    title="Bring forward"
-                    aria-label="Bring forward"
-                    onClick={() => handleShiftElementLayer(activeFormatTarget.pageId, formatEl.id, 'forward')}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Send back"
-                    aria-label="Send back"
-                    onClick={() => handleShiftElementLayer(activeFormatTarget.pageId, formatEl.id, 'back')}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
                   <button
                     type="button"
                     title="Duplicate"
@@ -2314,24 +2277,6 @@ export const NotebookEditor: React.FC = () => {
                     className="w-8 h-8 rounded-lg flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={formatEl.locked ? 'Locked when done (tap to unlock)' : 'Unlocked (tap to lock)'}
-                    aria-label={formatEl.locked ? 'Unlock item' : 'Lock item'}
-                    onClick={() =>
-                      handleUpdateElementProps(
-                        activeFormatTarget.pageId,
-                        formatEl.id,
-                        { locked: !formatEl.locked },
-                        true
-                      )
-                    }
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                      formatEl.locked ? 'text-amber-500' : 'sn-text-muted'
-                    }`}
-                  >
-                    {formatEl.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                   </button>
                   <button
                     type="button"
@@ -2585,43 +2530,12 @@ export const NotebookEditor: React.FC = () => {
 
                 <button
                   type="button"
-                  title="Bring forward"
-                  aria-label="Bring forward"
-                  onClick={() => handleShiftElementLayer(targetPgId, el.id, 'forward')}
-                  className="w-8 h-8 rounded-full flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-                >
-                  <ArrowUp className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title="Send back"
-                  aria-label="Send back"
-                  onClick={() => handleShiftElementLayer(targetPgId, el.id, 'back')}
-                  className="w-8 h-8 rounded-full flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-                >
-                  <ArrowDown className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
                   title="Duplicate"
                   aria-label="Duplicate"
                   onClick={() => handleDuplicateElement(targetPgId, el.id)}
                   className="w-8 h-8 rounded-full flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title={el.locked ? 'Locked when done (tap to unlock)' : 'Unlocked (tap to lock)'}
-                  aria-label={el.locked ? 'Unlock item' : 'Lock item'}
-                  onClick={() =>
-                    handleUpdateElementProps(targetPgId, el.id, { locked: !el.locked }, true)
-                  }
-                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                    el.locked ? 'text-amber-500' : 'sn-text-muted'
-                  }`}
-                >
-                  {el.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   type="button"
@@ -2789,6 +2703,7 @@ export const NotebookEditor: React.FC = () => {
                 { id: 'smartPen', label: 'Smart', Icon: Highlighter },
                 { id: 'eraser', label: 'Eraser', Icon: Eraser },
                 { id: 'text', label: 'Aa', Icon: Type },
+                { id: 'select', label: 'Select & edit', Icon: MousePointerClick },
                 { id: 'hand', label: 'Hand', Icon: Hand },
               ] as { id: EditorTool; label: string; Icon: React.FC<{ className?: string }> }[]
             ).map(({ id, label, Icon }) => {

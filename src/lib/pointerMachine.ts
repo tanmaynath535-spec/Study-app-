@@ -36,12 +36,12 @@ export interface PointerRoutingOptions {
 
 /**
  * Locked items NEVER intercept pen, smartPen, eraser, or hand gestures.
- * Only unlocked items OR items targeted while `tool === 'edit'` can be hit-tested.
+ * Select/Edit can target locked items so they can be edited without switching tools.
  */
 export function canHitElementWithTool(tool: EditorTool, elementLocked: boolean): boolean {
-  if (tool === 'edit') return true;
+  if (tool === 'edit' || tool === 'select') return true;
   if (elementLocked) return false;
-  return tool === 'select' || tool === 'text';
+  return tool === 'text';
 }
 
 export function transitionOnPointerDown(

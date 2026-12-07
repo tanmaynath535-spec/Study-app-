@@ -12,6 +12,7 @@ import { HomeCustomiseSheet } from './components/study/HomeCustomiseSheet';
 import { HomeView } from './components/study/HomeView';
 import { SearchView } from './components/study/SearchView';
 import { SettingsModal } from './components/study/SettingsModal';
+import { WallpaperSheet } from './components/study/WallpaperSheet';
 import { LibraryView } from './components/subjects/LibraryView';
 import { NewNotebookSheet } from './components/subjects/NewNotebookSheet';
 import { NewProjectSheet } from './components/subjects/NewProjectSheet';
@@ -31,6 +32,7 @@ export default function App() {
   const showScanModal = useAppStore((s) => s.showScanModal);
   const showSettingsModal = useAppStore((s) => s.showSettingsModal);
   const showCustomiseSheet = useAppStore((s) => s.showCustomiseSheet);
+  const showWallpaperSheet = useAppStore((s) => s.showWallpaperSheet);
   const showGlobalAddSheet = useAppStore((s) => s.showGlobalAddSheet);
   const showNewProjectSheet = useAppStore((s) => s.showNewProjectSheet);
   const showNewNotebookSheet = useAppStore((s) => s.showNewNotebookSheet);
@@ -48,6 +50,7 @@ export default function App() {
   const closeScanModal = useAppStore((s) => s.closeScanModal);
   const setSettingsModal = useAppStore((s) => s.setSettingsModal);
   const closeCustomiseSheet = useAppStore((s) => s.closeCustomiseSheet);
+  const closeWallpaperSheet = useAppStore((s) => s.closeWallpaperSheet);
   const closeProjectSheet = useAppStore((s) => s.closeProjectSheet);
   const closeNotebookSheet = useAppStore((s) => s.closeNotebookSheet);
   const dismissMiniBar = useAppStore((s) => s.dismissMiniBar);
@@ -149,6 +152,7 @@ export default function App() {
         (showNewNotebookSheet ? 1 : 0) +
         (showSettingsModal ? 1 : 0) +
         (showCustomiseSheet ? 1 : 0) +
+        (showWallpaperSheet ? 1 : 0) +
         (showScanModal ? 1 : 0)
     );
 
@@ -180,6 +184,10 @@ export default function App() {
       }
       if (st.showCustomiseSheet) {
         st.closeCustomiseSheet();
+        return true;
+      }
+      if (st.showWallpaperSheet) {
+        st.closeWallpaperSheet();
         return true;
       }
       if (st.showSettingsModal) {
@@ -520,6 +528,14 @@ export default function App() {
           onReset={closeCustomiseSheet}
         >
           <HomeCustomiseSheet />
+        </ErrorBoundary>
+        <ErrorBoundary
+          variant="screen"
+          screenName="Wallpaper"
+          resetKey={showWallpaperSheet}
+          onReset={closeWallpaperSheet}
+        >
+          <WallpaperSheet />
         </ErrorBoundary>
         <ErrorBoundary variant="screen" screenName="Item Actions">
           <GlobalItemOverlays />

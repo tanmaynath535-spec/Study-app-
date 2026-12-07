@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { BookOpen, Download, Monitor, Moon, Paintbrush, RotateCcw, ScrollText, Smartphone, Sun, Upload, X } from 'lucide-react';
+import { Download, Monitor, Moon, Paintbrush, RotateCcw, Smartphone, Sun, Upload, X } from 'lucide-react';
 import { exportFullBackupZip, importFullBackupZip } from '../../db/backup';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { useAppStore } from '../../store/useAppStore';
-import type { PageTurnDirection, ReadingMode, ThemeMode } from '../../types/models';
+import type { ThemeMode } from '../../types/models';
 import { BottomSheet } from '../layout/PortalModal';
 
 export const SettingsModal: React.FC = () => {
@@ -11,8 +11,7 @@ export const SettingsModal: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const setSettingsModal = useAppStore((s) => s.setSettingsModal);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const updateSettings = useAppStore((s) => s.updateSettings);
-  const openCustomiseSheet = useAppStore((s) => s.openCustomiseSheet);
+  const openWallpaperSheet = useAppStore((s) => s.openWallpaperSheet);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const resetWorkspace = useAppStore((s) => s.resetWorkspace);
   const showToast = useAppStore((s) => s.showToast);
@@ -126,175 +125,13 @@ export const SettingsModal: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setSettingsModal(false);
-                    openCustomiseSheet('wallpaper');
+                    openWallpaperSheet();
                   }}
                   className="w-full h-10 rounded-full sn-glass text-[13px] font-medium sn-text flex items-center justify-center gap-2 hover:opacity-90"
                 >
                   <Paintbrush className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  Wallpaper &amp; Home Widgets
+                  Change wallpaper
                 </button>
-              </div>
-
-              {/* Reading & Page Turn Preferences */}
-              <div className="rounded-[18px] sn-glass p-4 space-y-3.5" data-testid="settings-reading-section">
-                <div>
-                  <p className="text-[14px] font-semibold sn-text">Reading &amp; Page Turn</p>
-                  <p className="text-[12px] sn-text-muted">
-                    Default mode for new files (each file remembers its own choice)
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-medium sn-text">Notebooks</span>
-                    <div className="grid grid-cols-2 gap-1.5 w-48">
-                      {(
-                        [
-                          { id: 'pageTurn', label: 'Page turn', Icon: BookOpen },
-                          { id: 'scroll', label: 'Scroll', Icon: ScrollText },
-                        ] as { id: ReadingMode; label: string; Icon: typeof BookOpen }[]
-                      ).map(({ id, label, Icon }) => {
-                        const active = (settings.defaultNotebookReadingMode ?? 'pageTurn') === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            aria-pressed={active}
-                            data-testid={`settings-nb-mode-${id}`}
-                            onClick={() => updateSettings({ defaultNotebookReadingMode: id })}
-                            className={`h-8 px-2 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition ${
-                              active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-medium sn-text">PDF &amp; Docs</span>
-                    <div className="grid grid-cols-2 gap-1.5 w-48">
-                      {(
-                        [
-                          { id: 'scroll', label: 'Scroll', Icon: ScrollText },
-                          { id: 'pageTurn', label: 'Page turn', Icon: BookOpen },
-                        ] as { id: ReadingMode; label: string; Icon: typeof BookOpen }[]
-                      ).map(({ id, label, Icon }) => {
-                        const active = (settings.defaultDocumentReadingMode ?? 'scroll') === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            aria-pressed={active}
-                            data-testid={`settings-doc-mode-${id}`}
-                            onClick={() => updateSettings({ defaultDocumentReadingMode: id })}
-                            className={`h-8 px-2 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 transition ${
-                              active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-medium sn-text">Turn direction</span>
-                    <div className="grid grid-cols-2 gap-1.5 w-48">
-                      {(
-                        [
-                          { id: 'ltr', label: 'Left to Right' },
-                          { id: 'rtl', label: 'Right to Left' },
-                        ] as { id: PageTurnDirection; label: string }[]
-                      ).map(({ id, label }) => {
-                        const active = (settings.pageTurnDirection ?? 'ltr') === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            aria-pressed={active}
-                            data-testid={`settings-turn-dir-${id}`}
-                            onClick={() => updateSettings({ pageTurnDirection: id })}
-                            className={`h-8 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center transition ${
-                              active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-black/8 dark:divide-white/[0.08] pt-1 border-t border-black/8 dark:border-white/[0.08]">
-                  <label className="flex items-center justify-between py-2.5 cursor-pointer">
-                    <div>
-                      <p className="text-[13px] font-medium sn-text">Soft paper turn sound</p>
-                      <p className="text-[11px] sn-text-muted">Subtle paper rustle when flipping pages</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      data-testid="settings-turn-sound-toggle"
-                      checked={Boolean(settings.pageTurnSoundEnabled)}
-                      onChange={(e) => updateSettings({ pageTurnSoundEnabled: e.target.checked })}
-                      className="w-5 h-5 accent-amber-600 dark:accent-amber-400"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between py-2.5 cursor-pointer">
-                    <div>
-                      <p className="text-[13px] font-medium sn-text">Haptic tick on page turn</p>
-                      <p className="text-[11px] sn-text-muted">Gentle pulse as each page lands</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      data-testid="settings-turn-haptics-toggle"
-                      checked={settings.pageTurnHapticsEnabled !== false}
-                      onChange={(e) => updateSettings({ pageTurnHapticsEnabled: e.target.checked })}
-                      className="w-5 h-5 accent-amber-600 dark:accent-amber-400"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between pt-2.5 cursor-pointer">
-                    <div>
-                      <p className="text-[13px] font-medium sn-text">Performance mode</p>
-                      <p className="text-[11px] sn-text-muted">
-                        Uses lighter slide transitions instead of 3D page curl
-                      </p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      data-testid="settings-performance-mode-toggle"
-                      checked={Boolean(settings.performanceMode)}
-                      onChange={(e) => updateSettings({ performanceMode: e.target.checked })}
-                      className="w-5 h-5 accent-amber-600 dark:accent-amber-400"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {/* Editor Input Preferences */}
-              <div className="rounded-[18px] sn-glass divide-y divide-black/8 dark:divide-white/[0.08]">
-                <label className="flex items-center justify-between p-4 cursor-pointer">
-                  <div>
-                    <p className="text-[14px] font-medium sn-text">Smart pen shape snap</p>
-                    <p className="text-[12px] sn-text-muted">
-                      Hold at stroke end to snap lines &amp; circles
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings.shapeSnapEnabled)}
-                    onChange={(e) => updateSettings({ shapeSnapEnabled: e.target.checked })}
-                    className="w-5 h-5 accent-amber-600 dark:accent-amber-400"
-                  />
-                </label>
               </div>
 
               {/* Install PWA */}

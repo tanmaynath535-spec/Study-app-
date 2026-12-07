@@ -27,12 +27,6 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
     defaultSize: 'medium',
   },
   {
-    kind: 'quote',
-    label: 'Study quote',
-    description: 'Custom quote or daily mantra',
-    defaultSize: 'medium',
-  },
-  {
     kind: 'countdown',
     label: 'Countdown',
     description: 'Days until any custom date',
@@ -45,22 +39,10 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
     defaultSize: 'medium',
   },
   {
-    kind: 'photo',
-    label: 'Photo frame',
-    description: 'Display an uncompressed photo',
-    defaultSize: 'small',
-  },
-  {
     kind: 'timer',
     label: 'Study timer',
     description: 'One-tap session stopwatch & countdown',
     defaultSize: 'medium',
-  },
-  {
-    kind: 'shortcut',
-    label: 'Quick open',
-    description: 'Jump straight into any file',
-    defaultSize: 'small',
   },
 ];
 

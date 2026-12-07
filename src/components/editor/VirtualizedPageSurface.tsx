@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   Copy,
   Crop,
@@ -10,13 +8,11 @@ import {
   FlipVertical,
   Highlighter,
   ImagePlus,
-  Lock,
   RefreshCw,
   RotateCw,
   Scissors,
   SlidersHorizontal,
   Trash2,
-  Unlock,
   X,
 } from 'lucide-react';
 import { loadBlob } from '../../db/database';
@@ -229,6 +225,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   latestElementsRef.current = localElements;
 
   const isMountedCanvas = isVisible && isWithinWindow;
+  const isEditOrSelectTool = tool === 'edit' || tool === 'select';
 
   const pointerMachineRef = useRef(createPointerMachine());
   useEffect(() => {
@@ -243,10 +240,10 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
       setPdfTextSel(null);
       setPdfAreaRect(null);
     }
-    if (tool !== 'edit') {
+    if (!isEditOrSelectTool) {
       setSelectedPdfAnnId(null);
     }
-  }, [tool]);
+  }, [tool, isEditOrSelectTool]);
 
   useEffect(() => {
     if (selectedIds.length !== 1) {
@@ -873,7 +870,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
     // 1. Check active single-selected handles first (when Edit mode OR element is unlocked for text/select)
     if (selectedIds.length === 1) {
       const selEl = localElements.find((el) => el.id === selectedIds[0]);
-      if (selEl && (tool === 'edit' || canHitElementWithTool(tool, Boolean(selEl.locked)))) {
+      if (selEl && canHitElementWithTool(tool, Boolean(selEl.locked))) {
         const rawBox =
           selEl.type === 'stroke'
             ? { ...getStrokeBoundingBox(selEl.points), rotation: 0 }
@@ -925,7 +922,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
     }
 
     // 3. In Edit tool on PDF pages, check if user tapped a saved PDF highlight annotation
-    if (tool === 'edit' && hitTargetKind === 'none' && (page.pdfAnnotations?.length ?? 0) > 0) {
+    if (isEditOrSelectTool && hitTargetKind === 'none' && (page.pdfAnnotations?.length ?? 0) > 0) {
       const hitAnn = [...page.pdfAnnotations].reverse().find((ann) =>
         ann.rects.some((r) => pt.x >= r.x - 4 && pt.x <= r.x + r.w + 4 && pt.y >= r.y - 4 && pt.y <= r.y + r.h + 4)
       );
@@ -939,7 +936,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
         return;
       }
     }
-    if (tool === 'edit') {
+    if (isEditOrSelectTool) {
       setSelectedPdfAnnId(null);
     }
 
@@ -998,9 +995,9 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
       if (editingTextId && editingTextId !== hitElement.id) onStartEditText(null);
       if (editingStickyId && editingStickyId !== hitElement.id) setEditingStickyId(null);
 
-      // Tapping an item in Edit mode unlocks & selects it (unless already manually locked? Tap to select unlocks it!)
+      // Selecting a locked item unlocks it for direct editing.
       let workingElements = localElements;
-      if (tool === 'edit' && hitElement.locked) {
+      if (isEditOrSelectTool && hitElement.locked) {
         workingElements = localElements.map((x) =>
           x.id === hitElement!.id ? { ...x, locked: false } : x
         );
@@ -1262,7 +1259,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
         const updated = sess.initialElements.map((el) => {
           const init = sess.initialBoxes.get(el.id);
           if (!init) return el;
-          if (el.locked && tool !== 'edit') return el;
+          if (el.locked && !isEditOrSelectTool) return el;
           if (el.type === 'stroke') {
             return {
               ...el,
@@ -1281,7 +1278,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
         const updated = sess.initialElements.map((el) => {
           const init = sess.initialBoxes.get(el.id);
           if (!init) return el;
-          if (el.locked && tool !== 'edit') return el;
+          if (el.locked && !isEditOrSelectTool) return el;
           if (el.type === 'stroke') {
             const resized = resizeBoxFromHandle(
               init,
@@ -1323,7 +1320,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
         const updated = sess.initialElements.map((el) => {
           const init = sess.initialBoxes.get(el.id);
           if (!init || el.type === 'stroke') return el;
-          if (el.locked && tool !== 'edit') return el;
+          if (el.locked && !isEditOrSelectTool) return el;
           const cx = init.x + init.w / 2;
           const cy = init.y + init.h / 2;
           const angle = (Math.atan2(pt.y - cy, pt.x - cx) * 180) / Math.PI + 90;
@@ -1441,9 +1438,9 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
           now - lastTapInfoRef.current.time < 340;
         lastTapInfoRef.current = { id: tapped.id, time: now };
 
-        if (tapped.type === 'text' && (wasAlreadySelected || isQuickDouble || tool === 'text' || tool === 'edit')) {
+        if (tapped.type === 'text' && (wasAlreadySelected || isQuickDouble || tool === 'text' || isEditOrSelectTool)) {
           onStartEditText(tapped);
-        } else if (tapped.type === 'sticky' && (wasAlreadySelected || isQuickDouble || tool === 'edit')) {
+        } else if (tapped.type === 'sticky' && (wasAlreadySelected || isQuickDouble || isEditOrSelectTool)) {
           setEditingStickyId(tapped.id);
         }
       } else if (sess.moved || sess.mode === 'erase' || sess.mode === 'resize' || sess.mode === 'rotate') {
@@ -1552,7 +1549,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
     handle: HandleKind
   ) => {
     e.stopPropagation();
-    if (el.locked && tool !== 'edit') return;
+    if (el.locked && !isEditOrSelectTool) return;
     const pt = getPagePt(e.clientX, e.clientY);
     const box: BoxRect =
       el.type === 'stroke'
@@ -2253,7 +2250,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
                     return { x: b.x, y: b.y, w: Math.max(24, b.w), h: Math.max(24, b.h), rotation: 0 };
                   })()
                 : { x: target.x, y: target.y, w: target.w, h: target.h, rotation: target.rotation };
-            const isExplicitLocked = Boolean(target.locked) && tool !== 'edit';
+            const isExplicitLocked = Boolean(target.locked) && !isEditOrSelectTool;
             return (
               <div
                 data-testid="selection-box"
@@ -2422,7 +2419,7 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
             </div>
           )}
 
-          {/* Contextual Image Controls (Replace, Ratio, Rotate, Crop, Adjust, Flip, Layer, Duplicate, Lock, Delete, Done) */}
+          {/* Contextual Image Controls (Replace, Ratio, Rotate, Crop, Adjust, Flip, Duplicate, Delete, Done) */}
           {selectedSingleImage &&
             croppingImageId !== selectedSingleImage.id &&
             adjustingImageId !== selectedSingleImage.id && (
@@ -2516,28 +2513,6 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
                 className="h-8 w-8 rounded-full flex items-center justify-center text-white hover:bg-white/10 shrink-0"
               >
                 <FlipVertical className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Bring forward"
-                onClick={() => {
-                  const maxZ = localElements.reduce((m, x) => Math.max(m, x.zIndex), 0);
-                  updateSingleElement(selectedSingleImage.id, (el) => ({ ...el, zIndex: maxZ + 1 }));
-                }}
-                className="h-8 w-8 rounded-full flex items-center justify-center text-white hover:bg-white/10 shrink-0"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Send back"
-                onClick={() => {
-                  const minZ = localElements.reduce((m, x) => Math.min(m, x.zIndex), 1);
-                  updateSingleElement(selectedSingleImage.id, (el) => ({ ...el, zIndex: minZ - 1 }));
-                }}
-                className="h-8 w-8 rounded-full flex items-center justify-center text-white hover:bg-white/10 shrink-0"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
