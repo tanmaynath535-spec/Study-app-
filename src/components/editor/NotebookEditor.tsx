@@ -6,10 +6,10 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  Bold,
   BookOpen,
-  Bookmark,
+  Bold,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -18,24 +18,21 @@ import {
   Download,
   Edit3,
   Eraser,
-  Fingerprint,
   Hand,
   Highlighter,
   ImagePlus,
   Italic,
-  LassoSelect,
-  Layers,
   Lock,
   Minus,
   MoreHorizontal,
   MoveUpRight,
   PenLine,
+  Plus,
   Redo2,
   RotateCcw,
-  ScrollText,
   Shapes,
   Share2,
-  SlidersHorizontal,
+  ScrollText,
   Square,
   StickyNote,
   Trash2,
@@ -64,10 +61,8 @@ import {
   type HistoryStack,
 } from '../../lib/history';
 import {
-  duplicatePageAt,
+  buildInsertedPage,
   insertPagesAt,
-  movePageBetween,
-  removePageAt,
 } from '../../lib/pageOperations';
 import { resolveFileReadingMode } from '../../lib/pageTurn';
 import {
@@ -90,15 +85,14 @@ import { useAppStore, type EditorClipboardItem } from '../../store/useAppStore';
 import { ErrorBoundary } from '../ErrorBoundary';
 import type {
   EditorTool,
-  EraserMode,
   ImageElement,
   PageElement,
   PdfTextAnnotation,
-  ReadingMode,
   ShapeElement,
   ShapeKind,
   StickyElement,
   StrokeElement,
+  ReadingMode,
   StudyFile,
   StudyPage,
   TextElement,
@@ -107,9 +101,6 @@ import { useOverlayRegistration } from '../layout/PortalModal';
 import { ChooseNotebookPageSheet } from './ChooseNotebookPageSheet';
 import { ColorPickerPopover } from './ColorPickerPopover';
 import { ExportDocumentSheet } from './ExportDocumentSheet';
-import { InsertPageSheet } from './InsertPageSheet';
-import { runOnDeviceOCR } from './ocrService';
-import { PageManagerSheet } from './PageManagerSheet';
 import { PageTurnStage, type PageTurnStageHandle } from './PageTurnStage';
 import {
   evictPdfPagesOutsideWindow,
@@ -143,14 +134,13 @@ export const NotebookEditor: React.FC = () => {
   const [readingMode, setReadingMode] = useState<ReadingMode>('scroll');
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [backToPageIdx, setBackToPageIdx] = useState<number | null>(null);
-  const [stylusDetected, setStylusDetected] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   );
   const [saveStatus, setSaveStatus] = useState<'Saved' | 'Saving…'>('Saved');
 
   const [tool, setTool] = useState<EditorTool>('pen');
-  const [activePopover, setActivePopover] = useState<'pen' | 'smartPen' | 'eraser' | 'textMenu' | 'color' | null>(null);
+  const [activePopover, setActivePopover] = useState<'pen' | 'smartPen' | 'textMenu' | 'color' | null>(null);
   const [showTextColorWheel, setShowTextColorWheel] = useState(false);
   const [activeColor, setActiveColor] = useState(settings.lastColor || '#D97706');
   const [penWidth, setPenWidth] = useState(
@@ -163,8 +153,6 @@ export const NotebookEditor: React.FC = () => {
     autoSnap: Boolean(settings.shapeSnapEnabled ?? true),
     highlighterWidth: 20,
   });
-  const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
-  const [fingerDraws, setFingerDraws] = useState(Boolean(settings.fingerDrawsDefault));
 
   // Settled zoom (relative 1.0..4.0) triggers sharp bitmap re-render ONLY after gesture ends
   const [settledZoom, setSettledZoom] = useState(1.0);
@@ -176,16 +164,16 @@ export const NotebookEditor: React.FC = () => {
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
-  const [showPageManager, setShowPageManager] = useState(false);
-  const [insertAtIndex, setInsertAtIndex] = useState<number | null>(null);
   const [showExportSheet, setShowExportSheet] = useState(false);
   const [exportTryShare, setExportTryShare] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showAddActions, setShowAddActions] = useState(false);
   const [pendingSheetItem, setPendingSheetItem] = useState<EditorClipboardItem | null>(null);
   const [confirmResetOriginal, setConfirmResetOriginal] = useState(false);
 
   useOverlayRegistration('editor-more-menu', showMoreMenu, () => {
     setShowMoreMenu(false);
+    setShowAddActions(false);
     setConfirmResetOriginal(false);
   });
 
@@ -199,7 +187,6 @@ export const NotebookEditor: React.FC = () => {
   const replacingTargetRef = useRef<{ pageId: string; imageElId: string } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const posSaveTimerRef = useRef<number | null>(null);
-  const sliderOriginIdxRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<{ pages: StudyPage[]; file?: StudyFile } | null>(null);
   const fileRef = useRef<StudyFile | null>(null);
   fileRef.current = file;
@@ -243,6 +230,10 @@ export const NotebookEditor: React.FC = () => {
   pagesRef.current = pages;
   const fitScaleRef = useRef(fitScale);
   fitScaleRef.current = fitScale;
+  const stageWidthRef = useRef(stageWidth);
+  stageWidthRef.current = stageWidth;
+  const stageHeightRef = useRef(stageHeight);
+  stageHeightRef.current = stageHeight;
 
   const getViewportDims = useCallback(() => {
     const el = viewportRef.current;
@@ -253,10 +244,10 @@ export const NotebookEditor: React.FC = () => {
   const getCurrentBounds = useCallback(
     (zoomVal = pzRef.current.zoom) => {
       const { w, h } = getViewportDims();
-      const cssScale = fitScale * zoomVal;
-      return computePanBounds(w, h, stageWidth, stageHeight, cssScale, 16);
+      const cssScale = fitScaleRef.current * zoomVal;
+      return computePanBounds(w, h, stageWidthRef.current, stageHeightRef.current, cssScale, 16);
     },
-    [getViewportDims, fitScale, stageWidth, stageHeight]
+    [getViewportDims]
   );
 
   const syncDomTransformNow = useCallback(() => {
@@ -347,24 +338,25 @@ export const NotebookEditor: React.FC = () => {
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasLoadedFile, maxPageWidth, stageWidth, stageHeight, scheduleDomTransform]);
+  }, [hasLoadedFile, readingMode, maxPageWidth, stageWidth, stageHeight, scheduleDomTransform]);
 
   // Center horizontally & snap to page on load
   const scrollToPage = useCallback(
     (idx: number, animated = false) => {
-      if (idx < 0 || idx >= pages.length) return;
+      const currentPages = pagesRef.current;
+      if (idx < 0 || idx >= currentPages.length) return;
       stopAnimations();
       let targetTop = STAGE_PAD_TOP;
       for (let i = 0; i < idx; i++) {
-        targetTop += pages[i].height + PAGE_STACK_GAP;
+        targetTop += currentPages[i].height + PAGE_STACK_GAP;
       }
       const { w } = getViewportDims();
-      const cssScale = fitScale * pzRef.current.zoom;
+      const cssScale = fitScaleRef.current * pzRef.current.zoom;
       const bounds = getCurrentBounds(pzRef.current.zoom);
       const targetTy = Math.min(bounds.maxTy, Math.max(bounds.minTy, -(targetTop - 12) * cssScale));
       const targetTx =
         pzRef.current.zoom <= 1.02
-          ? Math.max(bounds.minTx, Math.min(bounds.maxTx, (w - stageWidth * cssScale) / 2))
+          ? Math.max(bounds.minTx, Math.min(bounds.maxTx, (w - stageWidthRef.current * cssScale) / 2))
           : Math.max(bounds.minTx, Math.min(bounds.maxTx, pzRef.current.tx));
       const startTx = pzRef.current.tx;
       const startTy = pzRef.current.ty;
@@ -395,7 +387,7 @@ export const NotebookEditor: React.FC = () => {
       };
       inertiaRafRef.current = requestAnimationFrame(tick);
     },
-    [pages, fitScale, stageWidth, getViewportDims, getCurrentBounds, scheduleDomTransform, syncDomTransformNow, stopAnimations]
+    [getViewportDims, getCurrentBounds, scheduleDomTransform, syncDomTransformNow, stopAnimations]
   );
 
   // Smoothly animate zoom around a focal viewport coordinate (e.g. double-tap or +/- buttons)
@@ -488,9 +480,7 @@ export const NotebookEditor: React.FC = () => {
       setDisplayZoomPct(Math.round(restoredZoom * 100));
       currentPageIdxRef.current = startIdx;
       setCurrentPageIdx(startIdx);
-      if (resolvedMode === 'scroll') {
-        requestAnimationFrame(syncDomTransformNow);
-      }
+      requestAnimationFrame(syncDomTransformNow);
     })();
 
     return () => {
@@ -622,12 +612,11 @@ export const NotebookEditor: React.FC = () => {
       if (nextMode === 'scroll') {
         requestAnimationFrame(() => scrollToPage(stayIdx, false));
       } else {
-        setSettledZoom(1.0);
+        setSettledZoom(1);
         setDisplayZoomPct(100);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
+    [scrollToPage]
   );
 
   const handleChangePageFromStage = useCallback(
@@ -646,41 +635,6 @@ export const NotebookEditor: React.FC = () => {
       }
     },
     [backToPageIdx]
-  );
-
-  const handleJumpToPage = useCallback(
-    (targetIdx: number) => {
-      const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, targetIdx));
-      const prev = currentPageIdxRef.current;
-      if (Math.abs(clamped - prev) > 1) {
-        setBackToPageIdx(prev);
-      }
-      if (readingModeRef.current === 'pageTurn') {
-        pageTurnStageRef.current?.turnToPage(clamped);
-      } else {
-        scrollToPage(clamped, true);
-      }
-    },
-    [scrollToPage]
-  );
-
-  const handleToggleBookmarkByPageId = useCallback(
-    (pageId: string) => {
-      const now = Date.now();
-      let toggledState = false;
-      setPagesHistory((h) => {
-        const nextPages = h.present.map((pg) => {
-          if (pg.id !== pageId) return pg;
-          toggledState = !pg.bookmarked;
-          return { ...pg, bookmarked: toggledState, updatedAt: now };
-        });
-        schedulePersistPages(nextPages);
-        return { ...h, present: nextPages };
-      });
-      triggerHaptic(6);
-      showToast(toggledState ? 'Page bookmarked' : 'Bookmark removed');
-    },
-    [schedulePersistPages, showToast]
   );
 
   // --- 60FPS Pointer-Event Pan, Pinch-to-Zoom, Inertia, Edge Bounce, Double-Tap ---
@@ -813,9 +767,7 @@ export const NotebookEditor: React.FC = () => {
 
     const isMiddleMouse = e.button === 1;
     const isSingleTouchNonDraw =
-      e.pointerType === 'touch' &&
-      !fingerDraws &&
-      (tool === 'pen' || tool === 'smartPen' || tool === 'eraser');
+      e.pointerType === 'touch' && (tool === 'pen' || tool === 'smartPen' || tool === 'eraser');
     const canPan = tool === 'hand' || isMiddleMouse || isSingleTouchNonDraw;
 
     if (!canPan) return;
@@ -1512,11 +1464,21 @@ export const NotebookEditor: React.FC = () => {
     return () => window.removeEventListener('keydown', onPasteKey);
   }, [clipboardItem, handlePasteClipboardHere]);
 
-  const handleInsertPagesAt = (atIndex: number, inserted: StudyPage[]) => {
-    if (!file || inserted.length === 0) return;
+  const handleAddPage = () => {
+    if (!file || pages.length === 0) return;
     const now = Date.now();
-    const clampedIdx = Math.max(0, Math.min(pages.length, atIndex));
-    const nextPages = insertPagesAt(pages, clampedIdx, inserted, now);
+    const insertIndex = Math.max(0, Math.min(pages.length, currentPageIdx + 1));
+    const sourcePage = pages[0];
+    const page = buildInsertedPage({
+      id: `pg-${crypto.randomUUID().slice(0, 8)}`,
+      fileId: file.id,
+      refPage: sourcePage,
+      template: file.template,
+      paperColor: file.paperColor,
+      sizeId: file.sizeId,
+      now,
+    });
+    const nextPages = insertPagesAt(pages, insertIndex, [page], now);
     const nextFile: StudyFile = {
       ...file,
       pageIds: nextPages.map((p) => p.id),
@@ -1525,247 +1487,15 @@ export const NotebookEditor: React.FC = () => {
     setFile(nextFile);
     setPagesHistory((h) => pushHistory(h, nextPages));
     schedulePersistPages(nextPages, nextFile);
-    setShowPageManager(false);
+    currentPageIdxRef.current = insertIndex;
+    setCurrentPageIdx(insertIndex);
     requestAnimationFrame(() => {
       if (readingModeRef.current === 'pageTurn') {
-        pageTurnStageRef.current?.turnToPage(clampedIdx);
+        pageTurnStageRef.current?.turnToPage(insertIndex);
       } else {
-        scrollToPage(clampedIdx, true);
+        scrollToPage(insertIndex, true);
       }
     });
-  };
-
-  const handleAddBlankPageAtEnd = () => {
-    if (!file || pages.length === 0) return;
-    const templateSrc = pages[pages.length - 1];
-    const now = Date.now();
-    const blank: StudyPage = {
-      id: `pg-${crypto.randomUUID().slice(0, 8)}`,
-      fileId: file.id,
-      order: pages.length,
-      width: templateSrc.width,
-      height: templateSrc.height,
-      template: templateSrc.pdfBlobId ? file.template : templateSrc.template,
-      paperColor: templateSrc.pdfBlobId ? file.paperColor : templateSrc.paperColor,
-      sizeId: templateSrc.sizeId,
-      elements: [],
-      pdfAnnotations: [],
-      updatedAt: now,
-    };
-    handleInsertPagesAt(pages.length, [blank]);
-  };
-
-  const handleRotatePage = (idx: number) => {
-    const src = pages[idx];
-    if (!file || !src) return;
-    const nextRot = ((src.rotationDeg ?? 0) + 90) % 360;
-    const now = Date.now();
-    const rotatedPage: StudyPage = {
-      ...src,
-      width: src.height,
-      height: src.width,
-      rotationDeg: nextRot,
-      elements: src.elements.map((el) =>
-        el.type === 'image' && !el.blobId.startsWith('blob-clip-')
-          ? {
-              ...el,
-              rotation: (el.rotation + 90) % 360,
-              x: Math.max(
-                12,
-                Math.min(Math.max(12, src.height - el.w - 12), Math.round((src.height - el.w) / 2))
-              ),
-              y: Math.max(
-                12,
-                Math.min(Math.max(12, src.width - el.h - 12), Math.round((src.width - el.h) / 2))
-              ),
-            }
-          : el
-      ),
-      updatedAt: now,
-    };
-    const nextPages = pages.map((p, i) => (i === idx ? rotatedPage : p));
-    setPagesHistory((h) => pushHistory(h, nextPages));
-    schedulePersistPages(nextPages);
-  };
-
-  const handleDuplicatePage = (idx: number) => {
-    if (!file || !pages[idx]) return;
-    const now = Date.now();
-    const nextPages = duplicatePageAt(
-      pages,
-      idx,
-      `pg-${crypto.randomUUID().slice(0, 8)}`,
-      `cp-${crypto.randomUUID().slice(0, 4)}`,
-      now
-    );
-    const nextFile: StudyFile = { ...file, pageIds: nextPages.map((p) => p.id), updatedAt: now };
-    setFile(nextFile);
-    setPagesHistory((h) => pushHistory(h, nextPages));
-    schedulePersistPages(nextPages, nextFile);
-    showToast(`Duplicated Page ${idx + 1}`);
-  };
-
-  const handleExtractPage = async (idx: number) => {
-    const src = pages[idx];
-    if (!file || !src) return;
-    try {
-      const now = Date.now();
-      const extractedFileId = `file-${crypto.randomUUID().slice(0, 8)}`;
-      const extractedPageId = `pg-${crypto.randomUUID().slice(0, 8)}`;
-
-      let clonedPdfBlobId: string | undefined;
-      if (src.pdfBlobId) {
-        const pdfBlob = await loadBlob(src.pdfBlobId);
-        if (pdfBlob) {
-          clonedPdfBlobId = `blob-pdf-${crypto.randomUUID().slice(0, 8)}`;
-          await saveBlob(clonedPdfBlobId, pdfBlob);
-        }
-      }
-
-      let clonedBgBlobId: string | undefined;
-      if (src.bgImageBlobId) {
-        const bgBlob = await loadBlob(src.bgImageBlobId);
-        if (bgBlob) {
-          clonedBgBlobId = `blob-bg-${crypto.randomUUID().slice(0, 8)}`;
-          await saveBlob(clonedBgBlobId, bgBlob);
-        }
-      }
-
-      const clonedElements = await Promise.all(
-        src.elements.map(async (el) => {
-          if (el.type === 'image') {
-            const imgBlob = await loadBlob(el.blobId);
-            if (imgBlob) {
-              const nextImgId = `blob-img-${crypto.randomUUID().slice(0, 8)}`;
-              await saveBlob(nextImgId, imgBlob);
-              return { ...el, id: `${el.id}-ext`, blobId: nextImgId };
-            }
-          }
-          return { ...el, id: `${el.id}-ext` };
-        })
-      );
-
-      const extractedPage: StudyPage = {
-        ...src,
-        id: extractedPageId,
-        fileId: extractedFileId,
-        order: 0,
-        pdfBlobId: clonedPdfBlobId,
-        bgImageBlobId: clonedBgBlobId,
-        elements: clonedElements,
-        pdfAnnotations: (src.pdfAnnotations ?? []).map((a) => ({ ...a, id: `${a.id}-ext` })),
-        updatedAt: now,
-      };
-
-      const extractedFile: StudyFile = {
-        id: extractedFileId,
-        projectId: file.projectId,
-        topicId: file.topicId,
-        title: `${file.title} (Page ${idx + 1})`,
-        kind: src.pdfPageNumber ? 'pdf' : file.kind === 'photo' ? 'photo' : 'notebook',
-        archived: false,
-        pageIds: [extractedPageId],
-        activePageId: extractedPageId,
-        pdfBlobId: clonedPdfBlobId,
-        originalBlobId: clonedPdfBlobId,
-        originalFormat: src.pdfPageNumber ? 'pdf' : 'notebook',
-        dominantColorHex: file.dominantColorHex,
-        template: src.template,
-        paperColor: src.paperColor,
-        sizeId: src.sizeId,
-        lastOpenedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      await db.transaction('rw', [db.files, db.pages], async () => {
-        await db.pages.put(extractedPage);
-        await db.files.put(extractedFile);
-      });
-      await useAppStore.getState().refreshAll();
-      showToast(`Extracted Page ${idx + 1} as "${extractedFile.title}"`);
-    } catch {
-      showToast('Failed to extract page');
-    }
-  };
-
-  const handleDeletePage = (idx: number) => {
-    if (!file || pages.length <= 1) return;
-    const nextPages = removePageAt(pages, idx);
-    const nextFile: StudyFile = { ...file, pageIds: nextPages.map((p) => p.id), updatedAt: Date.now() };
-    setFile(nextFile);
-    setPagesHistory((h) => pushHistory(h, nextPages));
-    schedulePersistPages(nextPages, nextFile);
-    setCurrentPageIdx((c) => Math.min(c, nextPages.length - 1));
-    showToast(`Removed Page ${idx + 1} (tap Undo to restore)`);
-  };
-
-  const handleMovePage = (fromIdx: number, toIdx: number) => {
-    if (!file || toIdx < 0 || toIdx >= pages.length) return;
-    const nextPages = movePageBetween(pages, fromIdx, toIdx);
-    const nextFile: StudyFile = { ...file, pageIds: nextPages.map((p) => p.id), updatedAt: Date.now() };
-    setFile(nextFile);
-    setPagesHistory((h) => pushHistory(h, nextPages));
-    schedulePersistPages(nextPages, nextFile);
-  };
-
-  const handleRunOcrOnPage = async (pg: StudyPage) => {
-    let sourceCanvas: HTMLCanvasElement | null = null;
-    try {
-      if (pg.pdfBlobId && pg.pdfPageNumber) {
-        const entry = await renderPdfPageToBitmap(
-          pg.pdfBlobId,
-          pg.pdfPageNumber,
-          pg.width,
-          pg.height,
-          1.5,
-          pg.rotationDeg ?? 0
-        );
-        if (entry) {
-          sourceCanvas = document.createElement('canvas');
-          sourceCanvas.width = entry.width;
-          sourceCanvas.height = entry.height;
-          const ctx = sourceCanvas.getContext('2d');
-          ctx?.drawImage(entry.bitmap, 0, 0);
-        }
-      } else {
-        const primaryImage = pg.elements.find((el): el is ImageElement => el.type === 'image');
-        const targetBlobId = pg.bgImageBlobId ?? primaryImage?.blobId;
-        if (targetBlobId) {
-          const imgBlob = await loadBlob(targetBlobId);
-          if (imgBlob) {
-            const bmp = await createImageBitmap(imgBlob);
-            try {
-              const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-              sourceCanvas = document.createElement('canvas');
-              sourceCanvas.width = Math.max(1, Math.round(bmp.width * scale));
-              sourceCanvas.height = Math.max(1, Math.round(bmp.height * scale));
-              const ctx = sourceCanvas.getContext('2d');
-              ctx?.drawImage(bmp, 0, 0, sourceCanvas.width, sourceCanvas.height);
-            } finally {
-              bmp.close();
-            }
-          }
-        }
-      }
-
-      if (!sourceCanvas) {
-        showToast('Add or scan a page image to run OCR');
-        return;
-      }
-      const text = await runOnDeviceOCR(sourceCanvas);
-      const nextPages = pages.map((p) => (p.id === pg.id ? { ...p, ocrText: text, updatedAt: Date.now() } : p));
-      setPagesHistory((h) => ({ ...h, present: nextPages }));
-      schedulePersistPages(nextPages);
-      showToast(text ? 'OCR text indexed for search' : 'No text detected');
-    } catch {
-      showToast('OCR requires cached language data or connectivity');
-    } finally {
-      if (sourceCanvas) {
-        sourceCanvas.width = 0;
-        sourceCanvas.height = 0;
-      }
-    }
   };
 
   const handleOpenExportSheet = (tryShare = false) => {
@@ -1966,7 +1696,6 @@ export const NotebookEditor: React.FC = () => {
     if (tool === nextTool) {
       if (nextTool === 'pen') setActivePopover((p) => (p === 'pen' ? null : 'pen'));
       else if (nextTool === 'smartPen') setActivePopover((p) => (p === 'smartPen' ? null : 'smartPen'));
-      else if (nextTool === 'eraser') setActivePopover((p) => (p === 'eraser' ? null : 'eraser'));
       else if (nextTool === 'text') setActivePopover((p) => (p === 'textMenu' ? null : 'textMenu'));
       else setActivePopover(null);
     } else {
@@ -2036,19 +1765,14 @@ export const NotebookEditor: React.FC = () => {
           <ArrowLeft className="w-5 h-5" />
         </button>
 
-        <button
-          type="button"
-          onClick={() => setShowPageManager(true)}
-          className="min-w-0 flex-1 text-center rounded-xl py-0.5 hover:bg-black/5 dark:hover:bg-white/[0.06] transition"
-        >
+        <div className="min-w-0 flex-1 text-center rounded-xl py-0.5">
           <p className="text-[14px] font-semibold sn-text truncate">{file.title}</p>
           <p data-testid="editor-status" className="text-[11px] sn-text-subtle tabular-nums whitespace-nowrap truncate">
             {currentPageIdx + 1} / {pages.length} · {displayZoomPct}% · {saveStatus}
           </p>
-        </button>
+        </div>
 
         <div className="flex items-center gap-0.5 relative">
-          {/* Scroll / Page Turn Reading Mode Switch */}
           <div
             data-testid="reading-mode-switch"
             className="flex items-center rounded-full sn-glass p-0.5 mr-0.5 shrink-0"
@@ -2103,52 +1827,12 @@ export const NotebookEditor: React.FC = () => {
           </button>
           <button
             type="button"
-            data-testid="finger-mode-toggle"
-            aria-label={
-              fingerDraws
-                ? 'Finger draws'
-                : readingMode === 'pageTurn'
-                  ? 'Finger turns pages'
-                  : 'Palm rejection on'
-            }
-            title={
-              fingerDraws
-                ? 'Finger draws (tap to switch to Finger turns pages)'
-                : readingMode === 'pageTurn'
-                  ? 'Finger turns pages (stylus draws)'
-                  : 'Finger pans (palm rejection)'
-            }
-            onClick={() => {
-              triggerHaptic(8);
-              setFingerDraws((v) => !v);
-            }}
-            className={`h-9 sm:h-10 px-2 rounded-xl flex items-center gap-1 justify-center transition ${
-              fingerDraws
-                ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                : 'sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]'
-            }`}
-          >
-            <Fingerprint className="w-4 h-4" />
-            {(stylusDetected || readingMode === 'pageTurn') && (
-              <span className="hidden lg:inline text-[11px] font-medium whitespace-nowrap">
-                {fingerDraws ? 'Finger draws' : 'Finger turns pages'}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label="Page manager"
-            data-testid="page-manager-btn"
-            onClick={() => setShowPageManager(true)}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center sn-text-muted hover:opacity-90 hover:bg-black/5 dark:hover:bg-white/[0.08]"
-          >
-            <Layers className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
             aria-label="More editor actions"
             data-testid="more-editor-actions-btn"
-            onClick={() => setShowMoreMenu((v) => !v)}
+            onClick={() => {
+              setShowMoreMenu((v) => !v);
+              setShowAddActions(false);
+            }}
             className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center sn-text-muted hover:opacity-90 hover:bg-black/5 dark:hover:bg-white/[0.08]"
           >
             <MoreHorizontal className="w-5 h-5" />
@@ -2160,6 +1844,7 @@ export const NotebookEditor: React.FC = () => {
                 aria-hidden="true"
                 onClick={() => {
                   setShowMoreMenu(false);
+                  setShowAddActions(false);
                   setConfirmResetOriginal(false);
                 }}
                 className="fixed inset-0 z-40"
@@ -2185,52 +1870,45 @@ export const NotebookEditor: React.FC = () => {
               </button>
               <button
                 type="button"
-                data-testid="menu-insert-page-btn"
-                onClick={() => {
-                  setShowMoreMenu(false);
-                  setInsertAtIndex(currentPageIdx + 1);
-                }}
+                aria-expanded={showAddActions}
+                aria-controls="editor-add-actions"
+                onClick={() => setShowAddActions((value) => !value)}
                 className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] sn-text hover:bg-black/5 dark:hover:bg-white/[0.08]"
               >
-                <Layers className="w-4 h-4 text-amber-500" />
-                Insert page here…
+                <Plus className="w-4 h-4 text-amber-500" />
+                <span className="flex-1 text-left">Add to page</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform ${showAddActions ? 'rotate-180' : ''}`}
+                />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMoreMenu(false);
-                  handleInsertSticky();
-                }}
-                className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] sn-text hover:bg-black/5 dark:hover:bg-white/[0.08]"
-              >
-                <StickyNote className="w-4 h-4 text-amber-400" />
-                Add Sticky Note
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMoreMenu(false);
-                  photoInputRef.current?.click();
-                }}
-                className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] sn-text hover:bg-black/5 dark:hover:bg-white/[0.08]"
-              >
-                <ImagePlus className="w-4 h-4 text-emerald-500" />
-                Insert Photo
-              </button>
-              {clipboardItem && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    void handlePasteClipboardHere();
-                  }}
-                  className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-amber-600 dark:text-amber-400 hover:bg-black/5 dark:hover:bg-white/[0.08]"
-                >
-                  <ClipboardPaste className="w-4 h-4" />
-                  Paste ({clipboardItem.kind === 'text' ? 'Text' : 'Image'})
-                </button>
+              {showAddActions && (
+                <div id="editor-add-actions" className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowAddActions(false);
+                      handleInsertSticky();
+                    }}
+                    className="w-full min-h-[36px] pl-9 pr-3 rounded-xl flex items-center gap-2.5 text-[12px] sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]"
+                  >
+                    <StickyNote className="w-4 h-4 text-amber-400" />
+                    Add sticky note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowAddActions(false);
+                      photoInputRef.current?.click();
+                    }}
+                    className="w-full min-h-[36px] pl-9 pr-3 rounded-xl flex items-center gap-2.5 text-[12px] sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]"
+                  >
+                    <ImagePlus className="w-4 h-4 text-emerald-500" />
+                    Insert photo
+                  </button>
+                </div>
               )}
-
               <div className="my-1 border-t border-black/10 dark:border-white/[0.08]" />
               {!confirmResetOriginal ? (
                 <button
@@ -2270,8 +1948,8 @@ export const NotebookEditor: React.FC = () => {
                   aria-label="Zoom out"
                   onClick={() => {
                     if (readingMode === 'pageTurn') {
-                      const z = pageTurnStageRef.current?.getZoom() ?? settledZoom;
-                      pageTurnStageRef.current?.animateZoomTo(Math.max(PAN_ZOOM_MIN, z - 0.5));
+                      const zoom = pageTurnStageRef.current?.getZoom() ?? settledZoom;
+                      pageTurnStageRef.current?.animateZoomTo(Math.max(PAN_ZOOM_MIN, zoom - 0.5));
                     } else {
                       animateZoomTo(Math.max(PAN_ZOOM_MIN, pzRef.current.zoom - 0.5));
                     }
@@ -2299,8 +1977,8 @@ export const NotebookEditor: React.FC = () => {
                   aria-label="Zoom in"
                   onClick={() => {
                     if (readingMode === 'pageTurn') {
-                      const z = pageTurnStageRef.current?.getZoom() ?? settledZoom;
-                      pageTurnStageRef.current?.animateZoomTo(Math.min(PAN_ZOOM_MAX, z + 0.5));
+                      const zoom = pageTurnStageRef.current?.getZoom() ?? settledZoom;
+                      pageTurnStageRef.current?.animateZoomTo(Math.min(PAN_ZOOM_MAX, zoom + 0.5));
                     } else {
                       animateZoomTo(Math.min(PAN_ZOOM_MAX, pzRef.current.zoom + 0.5));
                     }
@@ -2316,7 +1994,6 @@ export const NotebookEditor: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Stage: Realistic Page-Turn Book View OR Continuous Scroll Stage */}
       {readingMode === 'pageTurn' ? (
         <PageTurnStage
           ref={pageTurnStageRef}
@@ -2333,8 +2010,7 @@ export const NotebookEditor: React.FC = () => {
           activeColor={activeColor}
           penWidth={penWidth}
           smartPen={smartPen}
-          eraserMode={eraserMode}
-          fingerDraws={fingerDraws}
+          fingerDraws={false}
           selectedIds={selectedIds}
           editingTextId={editingTextId}
           onSelectIds={setSelectedIds}
@@ -2351,20 +2027,15 @@ export const NotebookEditor: React.FC = () => {
           onPdfCutTextToNotebook={handlePdfCutTextToNotebook}
           onPdfCopyAreaToNotebook={handlePdfCopyAreaToNotebook}
           onPdfCopyAreaToClipboard={handlePdfCopyAreaToClipboard}
-          onToggleBookmark={handleToggleBookmarkByPageId}
           onChangePage={handleChangePageFromStage}
-          onZoomSettled={(nextZ, nextPct) => {
-            setSettledZoom(nextZ);
-            setDisplayZoomPct(nextPct);
-            if (nextZ > 1.45) setViewVersion((v) => v + 1);
+          onZoomSettled={(zoom, displayPct) => {
+            setSettledZoom(zoom);
+            setDisplayZoomPct(displayPct);
+            if (zoom > 1.45) setViewVersion((v) => v + 1);
           }}
           onZoomLivePct={(pct) => {
-            if (zoomMenuBtnRef.current) {
-              zoomMenuBtnRef.current.textContent = `${pct}%`;
-            }
+            if (zoomMenuBtnRef.current) zoomMenuBtnRef.current.textContent = `${pct}%`;
           }}
-          onAddPageAtEnd={file.kind === 'notebook' ? handleAddBlankPageAtEnd : undefined}
-          onStylusDetected={() => setStylusDetected(true)}
           onStageBackgroundClick={() => {
             setActivePopover(null);
             setShowMoreMenu(false);
@@ -2373,14 +2044,11 @@ export const NotebookEditor: React.FC = () => {
           }}
         />
       ) : (
-        /* 60fps CSS-Transformed Pan/Zoom Scroll Stage (no backdrop-blur over stage) */
+      /* 60fps CSS-Transformed Pan/Zoom Scroll Stage (no backdrop-blur over stage) */
         <div
           ref={viewportRef}
           data-testid="editor-viewport"
-          onPointerDownCapture={(e) => {
-            if (e.pointerType === 'pen') setStylusDetected(true);
-            handleViewportPointerDownCapture(e);
-          }}
+          onPointerDownCapture={handleViewportPointerDownCapture}
           onPointerMoveCapture={handleViewportPointerMoveCapture}
           onPointerUpCapture={handleViewportPointerEndCapture}
           onPointerCancelCapture={handleViewportPointerEndCapture}
@@ -2434,8 +2102,7 @@ export const NotebookEditor: React.FC = () => {
                     activeColor={activeColor}
                     penWidth={penWidth}
                     smartPen={smartPen}
-                    eraserMode={eraserMode}
-                    fingerDraws={fingerDraws}
+                    fingerDraws={false}
                     selectedIds={selectedIds}
                     editingTextId={editingTextId}
                     onSelectIds={setSelectedIds}
@@ -2453,7 +2120,6 @@ export const NotebookEditor: React.FC = () => {
                     onPdfCutTextToNotebook={handlePdfCutTextToNotebook}
                     onPdfCopyAreaToNotebook={handlePdfCopyAreaToNotebook}
                     onPdfCopyAreaToClipboard={handlePdfCopyAreaToClipboard}
-                    onToggleBookmark={handleToggleBookmarkByPageId}
                   />
                 </ErrorBoundary>
               </div>
@@ -2794,12 +2460,69 @@ export const NotebookEditor: React.FC = () => {
       )}
 
       {/* Floating Tool Popover + Shape/Stroke Edit Inspector + Bottom Glass Pill */}
-      {!activeFormatTarget && !pendingSheetItem && !showPageManager && insertAtIndex === null && !showExportSheet && (
+      {!activeFormatTarget && !pendingSheetItem && !showExportSheet && (
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
           className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 pb-safe max-w-[96%]"
         >
+          <div
+            data-testid="page-navigation-bar"
+            className="rounded-full sn-glass-strong px-2 py-1 shadow-xl flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-label="Previous page"
+              data-testid="page-prev-btn"
+              disabled={currentPageIdx === 0}
+              onClick={() => {
+                if (readingMode === 'pageTurn') {
+                  pageTurnStageRef.current?.turnByStep(-1);
+                } else {
+                  scrollToPage(currentPageIdx - 1, true);
+                }
+              }}
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <div
+              data-testid="page-counter"
+              className="h-7 min-w-[3.5rem] px-2.5 rounded-full sn-glass text-[11px] font-semibold sn-text tabular-nums flex items-center justify-center"
+            >
+              {currentPageIdx + 1}/{pages.length}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Add page"
+              title="Add page"
+              data-testid="add-page-btn"
+              onClick={handleAddPage}
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/[0.08] active:scale-95 transition"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Next page"
+              data-testid="page-next-btn"
+              disabled={currentPageIdx >= pages.length - 1}
+              onClick={() => {
+                if (readingMode === 'pageTurn') {
+                  pageTurnStageRef.current?.turnByStep(1);
+                } else {
+                  scrollToPage(currentPageIdx + 1, true);
+                }
+              }}
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
           {/* Selected Stroke or Shape Inspector in Edit Tool */}
           {activeEditElementTarget && (() => {
             const { pageId: targetPgId, el } = activeEditElementTarget;
@@ -3005,29 +2728,6 @@ export const NotebookEditor: React.FC = () => {
             </div>
           )}
 
-          {activePopover === 'eraser' && (
-            <div className="rounded-[18px] sn-glass-strong p-2 shadow-2xl flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setEraserMode('stroke')}
-                className={`h-9 px-3 rounded-xl text-[12px] font-medium ${
-                  eraserMode === 'stroke' ? 'sn-glass-pill-active' : 'sn-text-muted'
-                }`}
-              >
-                Stroke
-              </button>
-              <button
-                type="button"
-                onClick={() => setEraserMode('pixel')}
-                className={`h-9 px-3 rounded-xl text-[12px] font-medium ${
-                  eraserMode === 'pixel' ? 'sn-glass-pill-active' : 'sn-text-muted'
-                }`}
-              >
-                Partial
-              </button>
-            </div>
-          )}
-
           {activePopover === 'textMenu' && (
             <div className="rounded-[18px] sn-glass-strong p-2 shadow-2xl flex items-center gap-2">
               <span className="px-2 text-[11px] sn-text-subtle">Tap page for Text</span>
@@ -3072,99 +2772,13 @@ export const NotebookEditor: React.FC = () => {
               onClick={() => {
                 const target = backToPageIdx;
                 setBackToPageIdx(null);
-                if (readingMode === 'pageTurn') {
-                  pageTurnStageRef.current?.turnToPage(target);
-                } else {
-                  scrollToPage(target, true);
-                }
+                scrollToPage(target, true);
               }}
               className="h-8 px-3 rounded-full sn-glass-pill-active text-[11px] font-semibold flex items-center gap-1 shadow-lg hover:opacity-95 active:scale-95 transition"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to where I was (p.{backToPageIdx + 1})
             </button>
-          )}
-
-          {readingMode === 'pageTurn' && pages.length > 0 && (
-            <div
-              data-testid="page-turn-bar"
-              className="rounded-full sn-glass-strong px-2 py-1 shadow-xl flex items-center gap-1.5 max-w-full"
-            >
-              <button
-                type="button"
-                aria-label="Previous page"
-                data-testid="page-prev-btn"
-                disabled={currentPageIdx === 0}
-                onClick={() => pageTurnStageRef.current?.turnByStep(-1)}
-                className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              {pages.length > 1 && (
-                <input
-                  type="range"
-                  aria-label="Page slider"
-                  data-testid="page-turn-slider"
-                  min={1}
-                  max={pages.length}
-                  step={1}
-                  value={currentPageIdx + 1}
-                  onPointerDown={() => {
-                    sliderOriginIdxRef.current = currentPageIdx;
-                  }}
-                  onChange={(e) => {
-                    const nextIdx = Math.max(0, Math.min(pages.length - 1, Number(e.target.value) - 1));
-                    const origin = sliderOriginIdxRef.current ?? currentPageIdx;
-                    if (Math.abs(nextIdx - origin) > 1) {
-                      setBackToPageIdx(origin);
-                    }
-                    handleChangePageFromStage(nextIdx, { isJump: false });
-                  }}
-                  onPointerUp={() => {
-                    sliderOriginIdxRef.current = null;
-                  }}
-                  className="w-28 sm:w-44 accent-amber-500 cursor-pointer"
-                />
-              )}
-
-              <button
-                type="button"
-                data-testid="page-turn-counter-btn"
-                onClick={() => setShowPageManager(true)}
-                className="h-7 px-2.5 rounded-full sn-glass text-[11px] font-semibold sn-text tabular-nums whitespace-nowrap hover:opacity-90"
-              >
-                {currentPageIdx + 1} / {pages.length}
-              </button>
-
-              <button
-                type="button"
-                aria-label={pages[currentPageIdx]?.bookmarked ? 'Remove bookmark' : 'Bookmark current page'}
-                data-testid="bookmark-toggle-btn"
-                onClick={() => {
-                  const pg = pages[currentPageIdx];
-                  if (pg) handleToggleBookmarkByPageId(pg.id);
-                }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition ${
-                  pages[currentPageIdx]?.bookmarked
-                    ? 'text-amber-500 bg-amber-500/15'
-                    : 'sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]'
-                }`}
-              >
-                <Bookmark className={`w-3.5 h-3.5 ${pages[currentPageIdx]?.bookmarked ? 'fill-current' : ''}`} />
-              </button>
-
-              <button
-                type="button"
-                aria-label="Next page"
-                data-testid="page-next-btn"
-                disabled={currentPageIdx >= pages.length - 1 && file.kind !== 'notebook'}
-                onClick={() => pageTurnStageRef.current?.turnByStep(1)}
-                className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
           )}
 
           {/* Floating Liquid Glass Tool Pill */}
@@ -3175,8 +2789,6 @@ export const NotebookEditor: React.FC = () => {
                 { id: 'smartPen', label: 'Smart', Icon: Highlighter },
                 { id: 'eraser', label: 'Eraser', Icon: Eraser },
                 { id: 'text', label: 'Aa', Icon: Type },
-                { id: 'select', label: 'Select', Icon: LassoSelect },
-                { id: 'edit', label: 'Edit', Icon: SlidersHorizontal },
                 { id: 'hand', label: 'Hand', Icon: Hand },
               ] as { id: EditorTool; label: string; Icon: React.FC<{ className?: string }> }[]
             ).map(({ id, label, Icon }) => {
@@ -3228,39 +2840,6 @@ export const NotebookEditor: React.FC = () => {
           </div>
         </div>
       )}
-
-      <ErrorBoundary variant="screen" screenName="Page Manager" resetKey={showPageManager}>
-        <PageManagerSheet
-          open={showPageManager}
-          pages={pages}
-          currentPageIndex={currentPageIdx}
-          onClose={() => setShowPageManager(false)}
-          onJumpToPage={handleJumpToPage}
-          onToggleBookmark={(idx) => {
-            const pg = pages[idx];
-            if (pg) handleToggleBookmarkByPageId(pg.id);
-          }}
-          onRequestInsertAt={(idx) => setInsertAtIndex(idx)}
-          onDuplicatePage={handleDuplicatePage}
-          onRotatePage={handleRotatePage}
-          onExtractPage={handleExtractPage}
-          onDeletePage={handleDeletePage}
-          onMovePage={handleMovePage}
-          onRunOcrPage={handleRunOcrOnPage}
-        />
-      </ErrorBoundary>
-
-      <ErrorBoundary variant="screen" screenName="Insert Page" resetKey={insertAtIndex !== null}>
-        <InsertPageSheet
-          open={insertAtIndex !== null}
-          fileId={file.id}
-          insertAtIndex={insertAtIndex ?? pages.length}
-          pages={pages}
-          onClose={() => setInsertAtIndex(null)}
-          onInsertPages={handleInsertPagesAt}
-          onDuplicatePageAt={handleDuplicatePage}
-        />
-      </ErrorBoundary>
 
       <ErrorBoundary variant="screen" screenName="Export Document" resetKey={showExportSheet}>
         <ExportDocumentSheet

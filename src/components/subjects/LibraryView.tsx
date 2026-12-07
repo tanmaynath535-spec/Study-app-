@@ -18,7 +18,10 @@ export const LibraryView: React.FC = () => {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
-  const activeFiles = useMemo(() => files.filter((f) => !f.archived), [files]);
+  const activeFiles = useMemo(
+    () => files.filter((f) => !f.archived && f.projectId === null),
+    [files]
+  );
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-safe">

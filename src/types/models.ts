@@ -55,8 +55,6 @@ export type EditorTool =
   | 'edit'
   | 'hand';
 
-export type EraserMode = 'stroke' | 'pixel';
-
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow';
 
 export type FontChipId =

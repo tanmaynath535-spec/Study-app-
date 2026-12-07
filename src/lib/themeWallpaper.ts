@@ -149,10 +149,7 @@ export function normalizeAppSettings(
       src.miniBarDismissedFileId !== undefined
         ? src.miniBarDismissedFileId
         : defaults.miniBarDismissedFileId ?? null,
-    fingerDrawsDefault:
-      typeof src.fingerDrawsDefault === 'boolean'
-        ? src.fingerDrawsDefault
-        : Boolean(defaults.fingerDrawsDefault),
+    fingerDrawsDefault: false,
     shapeSnapEnabled:
       typeof src.shapeSnapEnabled === 'boolean'
         ? src.shapeSnapEnabled

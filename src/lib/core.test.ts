@@ -649,7 +649,7 @@ test('normalizeWallpaperConfig and normalizeAppSettings fill missing or undefine
     {
       id: 'app',
       wallpaper: { kind: 'preset', presetId: 'sage-botanical', dim: Number.NaN } as unknown as AppSettings['wallpaper'],
-      fingerDrawsDefault: undefined,
+      fingerDrawsDefault: true,
       shapeSnapEnabled: undefined,
       lastPenWidth: Number.NaN,
     },
@@ -1092,6 +1092,8 @@ test('ooxmlExport preserves self-closing Relationships, multiple media Content_T
 
 test('pageTurn reading mode defaults, spread geometry, and bounded visible window work cleanly', () => {
   assert.equal(resolveFileReadingMode({ kind: 'notebook' }), 'pageTurn');
+  assert.equal(resolveFileReadingMode({ kind: 'notebook' }, { defaultNotebookReadingMode: 'scroll' }), 'scroll');
+  assert.equal(resolveFileReadingMode({ kind: 'notebook' }, { defaultNotebookReadingMode: 'pageTurn' }), 'pageTurn');
   assert.equal(resolveFileReadingMode({ kind: 'pdf' }), 'scroll');
   assert.equal(resolveFileReadingMode({ kind: 'scan' }), 'scroll');
   assert.equal(resolveFileReadingMode({ kind: 'photo' }), 'scroll');

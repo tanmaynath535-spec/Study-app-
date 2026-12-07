@@ -7,7 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { FilePlus2 } from 'lucide-react';
 import { triggerHaptic } from '../../lib/constants';
 import {
   classifyPageTurnGesture,
@@ -38,7 +37,6 @@ import {
 import type { PageRect } from '../../lib/pdfSelect';
 import type {
   EditorTool,
-  EraserMode,
   PageElement,
   PageTurnDirection,
   PdfTextAnnotation,
@@ -72,7 +70,6 @@ interface PageTurnStageProps {
   activeColor: string;
   penWidth: number;
   smartPen: SmartPenConfig;
-  eraserMode: EraserMode;
   fingerDraws: boolean;
   selectedIds: string[];
   editingTextId: string | null;
@@ -90,11 +87,9 @@ interface PageTurnStageProps {
   onPdfCutTextToNotebook: (text: string) => void;
   onPdfCopyAreaToNotebook: (rect: PageRect, pageNumber: number) => Promise<void>;
   onPdfCopyAreaToClipboard: (rect: PageRect, pageNumber: number) => Promise<void>;
-  onToggleBookmark: (pageId: string) => void;
   onChangePage: (newIdx: number, opts?: { isJump?: boolean }) => void;
   onZoomSettled: (zoom: number, displayPct: number) => void;
   onZoomLivePct?: (pct: number) => void;
-  onAddPageAtEnd?: () => void;
   onStylusDetected?: () => void;
   onStageBackgroundClick?: () => void;
 }
@@ -126,7 +121,6 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
       activeColor,
       penWidth,
       smartPen,
-      eraserMode,
       fingerDraws,
       selectedIds,
       editingTextId,
@@ -144,11 +138,9 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
       onPdfCutTextToNotebook,
       onPdfCopyAreaToNotebook,
       onPdfCopyAreaToClipboard,
-      onToggleBookmark,
       onChangePage,
       onZoomSettled,
       onZoomLivePct,
-      onAddPageAtEnd,
       onStylusDetected,
       onStageBackgroundClick,
     },
@@ -979,7 +971,6 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
             activeColor={activeColor}
             penWidth={penWidth}
             smartPen={smartPen}
-            eraserMode={eraserMode}
             fingerDraws={fingerDraws}
             selectedIds={selectedIds}
             editingTextId={editingTextId}
@@ -1000,7 +991,6 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
             onPdfCutTextToNotebook={onPdfCutTextToNotebook}
             onPdfCopyAreaToNotebook={onPdfCopyAreaToNotebook}
             onPdfCopyAreaToClipboard={onPdfCopyAreaToClipboard}
-            onToggleBookmark={onToggleBookmark}
             leafSide={leafSide}
           />
         </ErrorBoundary>
@@ -1009,9 +999,6 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
 
     const currentIndices = getSpreadPageIndices(currentPageIdx, pages.length, isSpread);
     const currentSlots = getDisplaySpreadSlots(currentIndices, direction);
-    const isAtLastPage =
-      pages.length > 0 && currentIndices.includes(pages.length - 1);
-
     // Prepare underneath & turning leaf slots during an active turn
     const activeTurn = turnSession;
     const renderTurnOverlay = () => {
@@ -1320,23 +1307,8 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
                   {currentSlots.rightIdx !== null ? (
                     renderSurface(currentSlots.rightIdx, 'right')
                   ) : (
-                    <div className="w-full h-full rounded-r-[8px] bg-black/15 border border-white/10 flex flex-col items-center justify-center gap-3 text-white/75">
+                    <div className="w-full h-full rounded-r-[8px] bg-black/15 border border-white/10 flex items-center justify-center text-white/75">
                       <p className="text-[20px] font-semibold">The End</p>
-                      {file.kind === 'notebook' && onAddPageAtEnd && (
-                        <button
-                          type="button"
-                          data-testid="end-add-page-btn"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onAddPageAtEnd();
-                          }}
-                          className="h-11 px-5 rounded-full bg-amber-500 text-slate-950 font-bold text-[14px] flex items-center gap-2 shadow-lg cursor-pointer"
-                        >
-                          <FilePlus2 className="w-4 h-4" />
-                          + Add page
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1367,26 +1339,6 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
           {renderTurnOverlay()}
         </div>
 
-        {/* Last Page "The End · + Add page" prompt for Notebooks (visible on single page or filled last spread) */}
-        {isAtLastPage && file.kind === 'notebook' && onAddPageAtEnd && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full sn-glass-strong px-3.5 py-1.5 shadow-lg transition-transform ${
-              endBounceNotice ? 'scale-105 ring-2 ring-amber-500' : ''
-            }`}
-          >
-            <span className="text-[12px] font-medium sn-text-muted">The End</span>
-            <button
-              type="button"
-              data-testid="end-add-page-btn"
-              onClick={onAddPageAtEnd}
-              className="h-7 px-3 rounded-full bg-amber-500 text-slate-950 font-bold text-[12px] flex items-center gap-1 shadow-sm hover:opacity-95 active:scale-95 transition"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              + Add page
-            </button>
-          </div>
-        )}
       </div>
     );
   }
