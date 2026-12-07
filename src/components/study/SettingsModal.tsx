@@ -283,21 +283,6 @@ export const SettingsModal: React.FC = () => {
               <div className="rounded-[18px] sn-glass divide-y divide-black/8 dark:divide-white/[0.08]">
                 <label className="flex items-center justify-between p-4 cursor-pointer">
                   <div>
-                    <p className="text-[14px] font-medium sn-text">Finger draws by default</p>
-                    <p className="text-[12px] sn-text-muted">
-                      Off keeps fingers panning when using a stylus
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings.fingerDrawsDefault)}
-                    onChange={(e) => updateSettings({ fingerDrawsDefault: e.target.checked })}
-                    className="w-5 h-5 accent-amber-600 dark:accent-amber-400"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-4 cursor-pointer">
-                  <div>
                     <p className="text-[14px] font-medium sn-text">Smart pen shape snap</p>
                     <p className="text-[12px] sn-text-muted">
                       Hold at stroke end to snap lines &amp; circles

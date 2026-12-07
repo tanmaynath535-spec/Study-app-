@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shapeSnapEnabled: true,
   lastColor: '#D97706',
   lastPenWidth: 3,
-  defaultNotebookReadingMode: 'pageTurn',
+  defaultNotebookReadingMode: 'scroll',
   defaultDocumentReadingMode: 'scroll',
   pageTurnDirection: 'ltr',
   pageTurnSoundEnabled: false,

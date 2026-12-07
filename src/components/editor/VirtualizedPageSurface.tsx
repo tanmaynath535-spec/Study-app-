@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
-  Bookmark,
   Check,
   Copy,
   Crop,
@@ -57,7 +56,6 @@ import {
 } from '../../lib/pointerMachine';
 import type {
   EditorTool,
-  EraserMode,
   ImageElement,
   PageElement,
   PdfTextAnnotation,
@@ -96,7 +94,6 @@ interface VirtualizedPageSurfaceProps {
   activeColor: string;
   penWidth: number;
   smartPen: SmartPenConfig;
-  eraserMode: EraserMode;
   fingerDraws: boolean;
   selectedIds: string[];
   editingTextId: string | null;
@@ -115,7 +112,6 @@ interface VirtualizedPageSurfaceProps {
   onPdfCutTextToNotebook: (text: string) => void;
   onPdfCopyAreaToNotebook: (rect: PageRect, pageNumber: number) => Promise<void>;
   onPdfCopyAreaToClipboard: (rect: PageRect, pageNumber: number) => Promise<void>;
-  onToggleBookmark?: (pageId: string) => void;
   leafSide?: 'single' | 'left' | 'right';
 }
 
@@ -183,7 +179,6 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   activeColor,
   penWidth,
   smartPen,
-  eraserMode,
   fingerDraws,
   selectedIds,
   editingTextId,
@@ -202,7 +197,6 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   onPdfCutTextToNotebook,
   onPdfCopyAreaToNotebook,
   onPdfCopyAreaToClipboard,
-  onToggleBookmark,
   leafSide,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -792,12 +786,6 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
           onErasePdfAnnotation(page.id, ann.id);
         }
       }
-    }
-    if (eraserMode === 'stroke') {
-      return elements.filter((el) => {
-        if (el.type === 'stroke') return !hitTestStroke(el.points, pt, radius + el.width / 2);
-        return true;
-      });
     }
     const out: PageElement[] = [];
     for (const el of elements) {
@@ -1729,25 +1717,6 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
       style={{ width: page.width, height: page.height }}
       className={`relative ${leafRadiusClass} ${leafShadowClass} overflow-hidden select-none shrink-0 bg-white touch-none`}
     >
-      {onToggleBookmark && (
-        <button
-          type="button"
-          aria-label={page.bookmarked ? `Remove bookmark on page ${pageIndex + 1}` : `Bookmark page ${pageIndex + 1}`}
-          data-testid={`page-bookmark-ribbon-${pageIndex}`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleBookmark(page.id);
-          }}
-          className={`absolute top-0 right-3 z-[26] w-7 h-9 rounded-b-lg flex items-center justify-center transition ${
-            page.bookmarked
-              ? 'bg-amber-500 text-white shadow-md opacity-100'
-              : 'bg-black/15 text-slate-700 dark:text-white/80 opacity-40 hover:opacity-95'
-          }`}
-        >
-          <Bookmark className={`w-4 h-4 ${page.bookmarked ? 'fill-current' : ''}`} />
-        </button>
-      )}
       {isMountedCanvas ? (
         <>
           <canvas
