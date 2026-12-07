@@ -355,7 +355,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } catch (err) {
       console.error('StudyNest Pro init warning:', err);
     } finally {
-      set({ ready: true });
+      set({ ready: true, activeTab: 'home', openProjectId: null, openFileId: null });
     }
   },
 
@@ -404,7 +404,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setActiveTab: (tab) => {
     triggerHaptic(6);
-    set({ activeTab: tab, openProjectId: null, openFileId: null });
+    set({ activeTab: tab === 'library' ? 'library' : 'home', openProjectId: null, openFileId: null });
   },
 
   setContentFilter: (filter) => {
