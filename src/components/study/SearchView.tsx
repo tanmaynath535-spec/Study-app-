@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, FileText, Folder, Hash, Plus, Search as SearchIcon, Settings, X } from 'lucide-react';
+import { BookOpen, FileText, Folder, Hash, Search as SearchIcon, X } from 'lucide-react';
 import { db } from '../../db/database';
 import { searchEverything } from '../../lib/searchIndex';
 import { useAppStore } from '../../store/useAppStore';
@@ -21,8 +21,6 @@ export const SearchView: React.FC = () => {
   const setContentFilter = useAppStore((s) => s.setContentFilter);
   const openProject = useAppStore((s) => s.openProject);
   const openFile = useAppStore((s) => s.openFile);
-  const setGlobalAddSheet = useAppStore((s) => s.setGlobalAddSheet);
-  const setSettingsModal = useAppStore((s) => s.setSettingsModal);
 
   const [query, setQuery] = useState('');
   const [pages, setPages] = useState<StudyPage[]>([]);
@@ -50,27 +48,7 @@ export const SearchView: React.FC = () => {
   return (
     <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 pt-safe">
       <header className="pt-3 pb-4">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-[30px] font-extrabold tracking-tight sn-text">Search</h1>
-          <div className="rounded-full sn-glass p-1 flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              aria-label="Quick create or import"
-              onClick={() => setGlobalAddSheet(true)}
-              className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.4} />
-            </button>
-            <button
-              type="button"
-              aria-label="Settings"
-              onClick={() => setSettingsModal(true)}
-              className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <h1 className="text-[30px] font-extrabold tracking-tight sn-text">Search</h1>
 
         <div className="mt-3 relative">
           <SearchIcon className="w-4 h-4 sn-text-subtle absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
