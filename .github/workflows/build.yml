@@ -12,9 +12,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: npm install
+      - run: npm install --legacy-peer-deps
       - run: npm run build
-      - run: npm install @capacitor/core @capacitor/cli @capacitor/android
+      - run: npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
       - run: npx cap add android
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
