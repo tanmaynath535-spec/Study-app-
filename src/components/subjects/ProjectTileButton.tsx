@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Star } from 'lucide-react';
 import { getProjectColor } from '../../lib/constants';
 import { useLongPress } from '../../hooks/useLongPress';
 import type { Project } from '../../types/models';
@@ -13,6 +13,7 @@ interface ProjectTileButtonProps {
   onOpen: () => void;
   onLongPress?: () => void;
   onRestoreArchived?: () => void;
+  onToggleFavorite?: () => void;
 }
 
 export const ProjectTileButton: React.FC<ProjectTileButtonProps> = ({
@@ -23,6 +24,7 @@ export const ProjectTileButton: React.FC<ProjectTileButtonProps> = ({
   onOpen,
   onLongPress,
   onRestoreArchived,
+  onToggleFavorite,
 }) => {
   const col = getProjectColor(project.color);
   const { longPressProps, consumeLongPress } = useLongPress({
@@ -36,6 +38,25 @@ export const ProjectTileButton: React.FC<ProjectTileButtonProps> = ({
         layout === 'carousel' ? 'w-[140px] sm:w-[156px] shrink-0' : 'w-full'
       }`}
     >
+      {onToggleFavorite && (
+        <button
+          type="button"
+          data-no-long-press="true"
+          aria-label={`${project.isFavorite ? 'Remove' : 'Add'} ${project.name} ${
+            project.isFavorite ? 'from' : 'to'
+          } favorites`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite();
+          }}
+          className="absolute top-2.5 left-2.5 z-10 w-8 h-8 rounded-full sn-glass-strong sn-text flex items-center justify-center shadow"
+        >
+          <Star
+            className="w-4 h-4"
+            fill={project.isFavorite ? 'currentColor' : 'none'}
+          />
+        </button>
+      )}
       <button
         type="button"
         {...longPressProps}
