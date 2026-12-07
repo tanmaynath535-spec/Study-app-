@@ -216,12 +216,13 @@ test('validateProjectName enforces required, unique, and 40 char limit', () => {
   assert.equal(ok.trimmed, 'Pathophysiology');
 });
 
-test('locked elements do not block pen or hand and only become interactive with edit tool', () => {
+test('select/edit can interact with locked elements without switching tools', () => {
   assert.equal(canHitElementWithTool('pen', true), false);
   assert.equal(canHitElementWithTool('smartPen', true), false);
   assert.equal(canHitElementWithTool('eraser', true), false);
   assert.equal(canHitElementWithTool('hand', true), false);
   assert.equal(canHitElementWithTool('edit', true), true);
+  assert.equal(canHitElementWithTool('select', true), true);
   assert.equal(canHitElementWithTool('text', false), true);
   assert.equal(canHitElementWithTool('text', true), false);
 
@@ -234,6 +235,16 @@ test('locked elements do not block pen or hand and only become interactive with 
     barrelEraser: false,
   });
   assert.equal(editStart.action, 'editingIdle');
+
+  const selectStart = transitionOnPointerDown(createPointerMachine(), 11, {
+    tool: 'select',
+    pointerType: 'mouse',
+    fingerDraws: false,
+    spacePressed: false,
+    hitTargetKind: 'none',
+    barrelEraser: false,
+  });
+  assert.equal(selectStart.action, 'selectMarquee');
 });
 
 test('searchEverything matches projects, topics, files, and page text/OCR with page index', () => {
@@ -603,8 +614,11 @@ test('themeWallpaper resolves system/light/dark modes, scrim contrast, and FPS b
   assert.equal(shouldDegradeBlurForFps(58), false);
 });
 
-test('widgets catalog includes 9 widgets and supports create, resize, reorder, countdown, and delete', () => {
-  assert.equal(WIDGET_CATALOG.length, 9);
+test('widgets catalog includes the supported addable widgets and supports widget operations', () => {
+  assert.deepEqual(
+    WIDGET_CATALOG.map((widget) => widget.kind),
+    ['clock', 'date', 'sticky', 'countdown', 'todo', 'timer']
+  );
   const w1 = createHomeWidget('clock', 0);
   const w2 = createHomeWidget('countdown', 1, { targetDate: '2026-12-25', title: 'Finals' });
   const w3 = createHomeWidget('todo', 2);

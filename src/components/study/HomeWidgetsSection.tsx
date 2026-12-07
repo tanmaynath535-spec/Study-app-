@@ -205,7 +205,7 @@ export const HomeWidgetsSection: React.FC<HomeWidgetsSectionProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => openCustomiseSheet('widgets')}
+            onClick={() => openCustomiseSheet()}
             className="h-8 px-3 rounded-full sn-glass text-[12px] font-semibold sn-text flex items-center gap-1 hover:opacity-90"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -229,11 +229,11 @@ export const HomeWidgetsSection: React.FC<HomeWidgetsSectionProps> = ({
         <div className="rounded-[24px] sn-glass p-6 text-center space-y-2.5">
           <p className="text-[14px] font-semibold sn-text">No Home widgets yet</p>
           <p className="text-[12px] sn-text-muted">
-            Pin a Clock, Countdown, To-do list, Study timer, Sticky note, or Quick-open shortcut.
+            Pin a Clock, Calendar, Countdown, To-do list, Study timer, or Sticky note.
           </p>
           <button
             type="button"
-            onClick={() => openCustomiseSheet('widgets')}
+            onClick={() => openCustomiseSheet()}
             className="h-9 px-4 rounded-full sn-glass-pill-active text-[12px] font-semibold"
           >
             Add your first widget

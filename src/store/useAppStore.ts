@@ -196,7 +196,7 @@ interface AppStoreState {
   scanDefaultProjectId: string | null;
   showSettingsModal: boolean;
   showCustomiseSheet: boolean;
-  customiseInitialTab: 'wallpaper' | 'widgets';
+  showWallpaperSheet: boolean;
   pdfImportProgress: PdfImportProgressState | null;
   toastMessage: string | null;
   toastState: ToastState | null;
@@ -231,8 +231,10 @@ interface AppStoreState {
   openScanModal: (defaultProjectId?: string | null) => void;
   closeScanModal: () => void;
   setSettingsModal: (open: boolean) => void;
-  openCustomiseSheet: (tab?: 'wallpaper' | 'widgets') => void;
+  openCustomiseSheet: () => void;
   closeCustomiseSheet: () => void;
+  openWallpaperSheet: () => void;
+  closeWallpaperSheet: () => void;
   showToast: (
     msg: string,
     opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
@@ -337,7 +339,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   scanDefaultProjectId: null,
   showSettingsModal: false,
   showCustomiseSheet: false,
-  customiseInitialTab: 'wallpaper',
+  showWallpaperSheet: false,
   pdfImportProgress: null,
   toastMessage: null,
   toastState: null,
@@ -628,12 +630,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setSettingsModal: (open) => set({ showSettingsModal: open }),
 
-  openCustomiseSheet: (tab = 'wallpaper') => {
+  openCustomiseSheet: () => {
     triggerHaptic(8);
-    set({ showCustomiseSheet: true, customiseInitialTab: tab });
+    set({ showCustomiseSheet: true, showWallpaperSheet: false });
   },
 
   closeCustomiseSheet: () => set({ showCustomiseSheet: false }),
+
+  openWallpaperSheet: () => {
+    triggerHaptic(8);
+    set({ showWallpaperSheet: true, showCustomiseSheet: false });
+  },
+
+  closeWallpaperSheet: () => set({ showWallpaperSheet: false }),
 
   showToast: (msg, opts) => {
     if (activeToastTimerId !== null) {
@@ -1765,6 +1774,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       recentProjectIds: [],
       showSettingsModal: false,
       showCustomiseSheet: false,
+      showWallpaperSheet: false,
       itemMenuTarget: null,
       confirmDeleteTarget: null,
       renameTarget: null,
