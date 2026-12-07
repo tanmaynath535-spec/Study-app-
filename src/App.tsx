@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Home, Play, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { BookOpen, Home, Play, Plus, RotateCcw, X } from 'lucide-react';
 import { NotebookEditor } from './components/editor/NotebookEditor';
 import { ScanModal } from './components/editor/ScanModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -10,7 +10,6 @@ import { DocumentPortal } from './components/layout/PortalModal';
 import { PWAUpdateBanner } from './components/layout/PWAUpdateBanner';
 import { HomeCustomiseSheet } from './components/study/HomeCustomiseSheet';
 import { HomeView } from './components/study/HomeView';
-import { SearchView } from './components/study/SearchView';
 import { SettingsModal } from './components/study/SettingsModal';
 import { LibraryView } from './components/subjects/LibraryView';
 import { NewNotebookSheet } from './components/subjects/NewNotebookSheet';
@@ -298,11 +297,7 @@ export default function App() {
                 <ErrorBoundary variant="screen" screenName="Library" resetKey={activeTab}>
                   <LibraryView />
                 </ErrorBoundary>
-              ) : (
-                <ErrorBoundary variant="screen" screenName="Search" resetKey={activeTab}>
-                  <SearchView />
-                </ErrorBoundary>
-              )}
+              ) : null}
             </main>
           </div>
         )}
@@ -412,7 +407,7 @@ export default function App() {
               <nav
                 aria-label="Primary navigation"
                 data-compacted={navCompacted ? 'true' : 'false'}
-                className={`pointer-events-auto flex-1 rounded-full sn-glass-strong grid grid-cols-3 p-1 transition-all duration-200 ${
+                className={`pointer-events-auto flex-1 rounded-full sn-glass-strong grid grid-cols-2 p-1 transition-all duration-200 ${
                   navCompacted ? 'h-11' : 'h-14'
                 }`}
               >
@@ -420,7 +415,6 @@ export default function App() {
                   [
                     { id: 'home', label: 'Home', Icon: Home },
                     { id: 'library', label: 'Library', Icon: BookOpen },
-                    { id: 'search', label: 'Search', Icon: Search },
                   ] as const
                 ).map(({ id, label, Icon }) => {
                   const active = activeTab === id && !openProjectId;
