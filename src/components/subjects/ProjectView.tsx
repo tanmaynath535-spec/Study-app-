@@ -14,17 +14,8 @@ import {
 } from 'lucide-react';
 import { getProjectColor, triggerHaptic } from '../../lib/constants';
 import { useAppStore } from '../../store/useAppStore';
-import type { ContentFilterKind } from '../../types/models';
 import { CoverTile } from '../study/CoverTile';
 import { SubjectIcon } from './SubjectIcon';
-
-const KIND_FILTERS: { id: ContentFilterKind; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'notebook', label: 'Notebooks' },
-  { id: 'pdf', label: 'PDFs' },
-  { id: 'photo', label: 'Photos' },
-  { id: 'scan', label: 'Scans' },
-];
 
 export const ProjectView: React.FC = () => {
   const openProjectId = useAppStore((s) => s.openProjectId);
@@ -47,7 +38,6 @@ export const ProjectView: React.FC = () => {
 
   const [topicInput, setTopicInput] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
-  const [kindFilter, setKindFilter] = useState<ContentFilterKind>('all');
   const [showProjectMenu, setShowProjectMenu] = useState(false);
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -67,10 +57,9 @@ export const ProjectView: React.FC = () => {
     return files.filter((f) => {
       if (f.projectId !== openProjectId || f.archived) return false;
       if (selectedTopicId && f.topicId !== selectedTopicId) return false;
-      if (kindFilter !== 'all' && f.kind !== kindFilter) return false;
       return true;
     });
-  }, [files, openProjectId, selectedTopicId, kindFilter]);
+  }, [files, openProjectId, selectedTopicId]);
 
   if (!project) return null;
 
@@ -292,25 +281,6 @@ export const ProjectView: React.FC = () => {
           <span className="text-[12px] font-semibold sn-text">Scan</span>
         </button>
       </section>
-
-      {/* Content Filter Chips */}
-      <div className="mt-5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {KIND_FILTERS.map((chip) => {
-          const active = kindFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setKindFilter(chip.id)}
-              className={`shrink-0 h-8 px-3.5 rounded-full text-[12px] font-semibold transition ${
-                active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-              }`}
-            >
-              {chip.label}
-            </button>
-          );
-        })}
-      </div>
 
       {/* Files Grid */}
       <section className="mt-5 pb-4">

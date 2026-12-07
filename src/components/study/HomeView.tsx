@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Clock,
   FolderOpen,
-  Paintbrush,
   Play,
   Plus,
   Settings,
@@ -11,32 +10,19 @@ import {
 import { getProjectColor } from '../../lib/constants';
 import { formatHomeHeaderDate, getTimeGreeting } from '../../lib/projectValidation';
 import { useAppStore } from '../../store/useAppStore';
-import type { ContentFilterKind } from '../../types/models';
 import { ProjectTileButton } from '../subjects/ProjectTileButton';
 import { CoverTile } from './CoverTile';
 import { HomeWidgetsSection } from './HomeWidgetsSection';
-
-const FILTER_CHIPS: { id: ContentFilterKind; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'notebook', label: 'Notebooks' },
-  { id: 'pdf', label: 'PDFs' },
-  { id: 'photo', label: 'Photos' },
-  { id: 'scan', label: 'Scans' },
-];
 
 export const HomeView: React.FC = () => {
   const projects = useAppStore((s) => s.projects);
   const files = useAppStore((s) => s.files);
   const topics = useAppStore((s) => s.topics);
-  const contentFilter = useAppStore((s) => s.contentFilter);
-  const setContentFilter = useAppStore((s) => s.setContentFilter);
-
   const openProject = useAppStore((s) => s.openProject);
   const openFile = useAppStore((s) => s.openFile);
   const openCreateProjectSheet = useAppStore((s) => s.openCreateProjectSheet);
   const setGlobalAddSheet = useAppStore((s) => s.setGlobalAddSheet);
   const setSettingsModal = useAppStore((s) => s.setSettingsModal);
-  const openCustomiseSheet = useAppStore((s) => s.openCustomiseSheet);
   const openItemMenu = useAppStore((s) => s.openItemMenu);
 
   const [widgetsEditMode, setWidgetsEditMode] = useState(false);
@@ -46,9 +32,9 @@ export const HomeView: React.FC = () => {
 
   const activeFiles = useMemo(() => {
     return files
-      .filter((f) => !f.archived && (contentFilter === 'all' || f.kind === contentFilter))
+      .filter((f) => !f.archived)
       .sort((a, b) => (b.lastOpenedAt || b.updatedAt) - (a.lastOpenedAt || a.updatedAt));
-  }, [files, contentFilter]);
+  }, [files]);
 
   const continueFiles = useMemo(() => activeFiles.slice(0, 10), [activeFiles]);
   const recentFiles = useMemo(() => activeFiles.slice(0, 16), [activeFiles]);
@@ -56,25 +42,7 @@ export const HomeView: React.FC = () => {
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-safe">
       {/* Music-App Top Header Row: Round Avatar + Customise + Combined (+ / Settings) Glass Pill */}
-      <header className="flex items-center justify-between pt-3 pb-4 gap-3">
-        <div className="flex items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className="w-10 h-10 rounded-full sn-glass flex items-center justify-center text-[13px] font-extrabold tracking-tight sn-text shrink-0"
-          >
-            SN
-          </div>
-          <button
-            type="button"
-            data-testid="home-customise-btn"
-            onClick={() => openCustomiseSheet('wallpaper')}
-            className="h-9 px-3.5 rounded-full sn-glass text-[12px] font-semibold sn-text inline-flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition"
-          >
-            <Paintbrush className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            Customise
-          </button>
-        </div>
-
+      <header className="flex items-center justify-end pt-3 pb-4 gap-3">
         {/* Combined Top-Right Liquid Glass Pill (+ & Settings) */}
         <div className="rounded-full sn-glass p-1 flex items-center gap-1 shrink-0">
           <button
@@ -104,25 +72,6 @@ export const HomeView: React.FC = () => {
         <h1 className="mt-1 text-[30px] sm:text-[34px] font-extrabold tracking-tight sn-text leading-tight">
           {getTimeGreeting()}
         </h1>
-      </div>
-
-      {/* Horizontal Content-Type Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {FILTER_CHIPS.map((chip) => {
-          const active = contentFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setContentFilter(chip.id)}
-              className={`shrink-0 h-9 px-4 rounded-full text-[13px] font-semibold transition active:scale-95 ${
-                active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted hover:sn-text'
-              }`}
-            >
-              {chip.label}
-            </button>
-          );
-        })}
       </div>
 
       {/* Snap-to-Grid Customisable Widgets Section */}
