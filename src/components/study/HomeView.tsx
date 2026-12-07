@@ -26,7 +26,7 @@ export const HomeView: React.FC = () => {
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-safe">
       {/* Greeting Header */}
-      <div className="pb-4">
+      <div className="pt-4 pb-4">
         <p className="text-[11px] font-bold tracking-[0.14em] uppercase sn-text-subtle">
           {formatHomeHeaderDate()}
         </p>
