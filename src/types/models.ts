@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'library';
+export type NavTab = 'home' | 'library' | 'search';
 
 export type ProjectColorId =
   | 'lavender'

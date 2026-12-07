@@ -405,7 +405,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setActiveTab: (tab) => {
     triggerHaptic(6);
-    set({ activeTab: tab === 'library' ? 'library' : 'home', openProjectId: null, openFileId: null });
+    set({ activeTab: tab, openProjectId: null, openFileId: null });
   },
 
   setContentFilter: (filter) => {
