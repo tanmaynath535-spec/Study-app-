@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <title>StudyNest Pro</title>
+    <meta name="description" content="Local-first study workspace, handwriting notebook, and PDF organizer built for nursing students." />
+    <meta property="og:title" content="StudyNest Pro" />
+    <meta property="og:description" content="Local-first study workspace, handwriting notebook, and PDF organizer built for nursing students." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta id="sn-theme-color" name="theme-color" content="#0C0E11" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="StudyNest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var osDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var raw = localStorage.getItem('sn2_instant_appearance');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var mode = (parsed && parsed.themeMode) || 'system';
+          var isDark = mode === 'dark' ? true : mode === 'light' ? false : osDark;
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+          var bootBg = isDark ? '#0C0E11' : '#F4F1EA';
+          if (parsed && parsed.solidHex && parsed.wallpaper && parsed.wallpaper.kind === 'solid') {
+            bootBg = parsed.solidHex;
+          }
+          root.style.setProperty('--sn-boot-bg', bootBg);
+          var tc = document.getElementById('sn-theme-color');
+          if (tc) tc.setAttribute('content', isDark ? '#0C0E11' : '#F4F1EA');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body class="bg-transparent antialiased selection:bg-amber-500/25">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

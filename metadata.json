@@ -1,0 +1,6 @@
+{
+  "name": "StudyNest Pro",
+  "description": "Local-first study workspace, handwriting notebook, and PDF organizer built for nursing students.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
