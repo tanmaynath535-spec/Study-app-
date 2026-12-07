@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { FolderOpen, Plus } from 'lucide-react';
+import { FolderOpen, Plus, Search } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { CoverTile } from '../study/CoverTile';
 import { ProjectTileButton } from './ProjectTileButton';
@@ -15,6 +15,7 @@ export const LibraryView: React.FC = () => {
   const toggleArchiveProject = useAppStore((s) => s.toggleArchiveProject);
   const openItemMenu = useAppStore((s) => s.openItemMenu);
   const setGlobalAddSheet = useAppStore((s) => s.setGlobalAddSheet);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const activeFiles = useMemo(() => files.filter((f) => !f.archived), [files]);
@@ -34,14 +35,24 @@ export const LibraryView: React.FC = () => {
             </div>
             <h2 className="text-[20px] font-bold tracking-tight sn-text">Projects</h2>
           </div>
-          <button
-            type="button"
-            aria-label="Create or import"
-            onClick={() => setGlobalAddSheet(true)}
-            className="w-9 h-9 rounded-full sn-glass flex items-center justify-center sn-text hover:opacity-90 active:scale-95 transition"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.4} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Search"
+              onClick={() => setActiveTab('search')}
+              className="w-9 h-9 rounded-full sn-glass flex items-center justify-center sn-text hover:opacity-90 active:scale-95 transition"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Create or import"
+              onClick={() => setGlobalAddSheet(true)}
+              className="w-9 h-9 rounded-full sn-glass flex items-center justify-center sn-text hover:opacity-90 active:scale-95 transition"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.4} />
+            </button>
+          </div>
         </div>
 
         {projects.length === 0 ? (

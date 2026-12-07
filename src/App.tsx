@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Home, Play, RotateCcw, Search, Settings, X } from 'lucide-react';
+import { BookOpen, Home, Play, RotateCcw, Settings, X } from 'lucide-react';
 import { NotebookEditor } from './components/editor/NotebookEditor';
 import { ScanModal } from './components/editor/ScanModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -407,7 +407,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Floating Glass Pill Nav + Search and Settings Buttons */}
+            {/* Floating Glass Pill Nav + Settings Button */}
             <div className="w-full max-w-md flex items-center justify-center gap-2.5">
               <nav
                 aria-label="Primary navigation"
@@ -444,18 +444,6 @@ export default function App() {
                   );
                 })}
               </nav>
-
-              <button
-                type="button"
-                data-testid="floating-search-btn"
-                aria-label="Search"
-                onClick={() => setActiveTab('search')}
-                className={`pointer-events-auto rounded-full sn-glass-strong sn-text flex items-center justify-center shrink-0 active:scale-95 transition-all duration-200 ${
-                  navCompacted ? 'w-11 h-11' : 'w-14 h-14'
-                } ${activeTab === 'search' ? 'sn-glass-pill-active' : ''}`}
-              >
-                <Search className={navCompacted ? 'w-5 h-5' : 'w-6 h-6'} />
-              </button>
 
               <button
                 type="button"
