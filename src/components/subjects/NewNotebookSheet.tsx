@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check } from 'lucide-react';
 import {
   getProjectColor,
-  PAGE_SIZES,
   PAPER_COLORS,
   PAPER_TEMPLATES,
   triggerHaptic,
@@ -24,7 +23,7 @@ export const NewNotebookSheet: React.FC = () => {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [template, setTemplate] = useState<PaperTemplateId>('lined');
   const [paperColor, setPaperColor] = useState<PaperColorId>('white');
-  const [sizeId, setSizeId] = useState<PageSizeId>('letter');
+  const sizeId: PageSizeId = 'a4';
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -33,7 +32,6 @@ export const NewNotebookSheet: React.FC = () => {
     setProjectId(defaultProjectId ?? null);
     setTemplate('lined');
     setPaperColor('white');
-    setSizeId('letter');
     setCreating(false);
   }, [show, defaultProjectId]);
 
@@ -101,41 +99,43 @@ export const NewNotebookSheet: React.FC = () => {
           />
         </div>
 
-        {/* Subject Chips */}
-        <div>
-          <p className="text-[12px] font-medium sn-text-muted mb-2">Subject</p>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            <button
-              type="button"
-              onClick={() => setProjectId(null)}
-              className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium transition ${
-                projectId === null ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-              }`}
-            >
-              No subject
-            </button>
-            {activeProjects.map((p) => {
-              const selected = projectId === p.id;
-              const col = getProjectColor(p.color);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setProjectId(p.id)}
-                  className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium flex items-center gap-2 transition ${
-                    selected ? 'sn-glass-pill-active' : 'sn-glass sn-text'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: col.hex }}
-                  />
-                  {p.name}
-                </button>
-              );
-            })}
+        {/* Pick a subject only when creating outside a project. */}
+        {!defaultProjectId && (
+          <div>
+            <p className="text-[12px] font-medium sn-text-muted mb-2">Subject</p>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setProjectId(null)}
+                className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium transition ${
+                  projectId === null ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
+                }`}
+              >
+                No subject
+              </button>
+              {activeProjects.map((p) => {
+                const selected = projectId === p.id;
+                const col = getProjectColor(p.color);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setProjectId(p.id)}
+                    className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium flex items-center gap-2 transition ${
+                      selected ? 'sn-glass-pill-active' : 'sn-glass sn-text'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: col.hex }}
+                    />
+                    {p.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Template Thumbnails */}
         <div>
@@ -248,27 +248,6 @@ export const NewNotebookSheet: React.FC = () => {
           </div>
         </div>
 
-        {/* Size Pills */}
-        <div>
-          <p className="text-[12px] font-medium sn-text-muted mb-2">Page size</p>
-          <div className="grid grid-cols-3 gap-2">
-            {Object.values(PAGE_SIZES).map((sz) => {
-              const active = sizeId === sz.id;
-              return (
-                <button
-                  key={sz.id}
-                  type="button"
-                  onClick={() => setSizeId(sz.id)}
-                  className={`h-11 rounded-[12px] text-[13px] font-medium transition ${
-                    active ? 'sn-glass-pill-active' : 'sn-glass sn-text-muted'
-                  }`}
-                >
-                  {sz.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
     </BottomSheet>
   );
