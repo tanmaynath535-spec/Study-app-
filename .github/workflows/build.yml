@@ -16,6 +16,15 @@ jobs:
       - run: npm run build
       - run: npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
       - run: npx cap add android
+      - name: Fix duplicate Kotlin classes
+        run: |
+          cat >> android/app/build.gradle <<'EOF'
+
+          configurations.all {
+            exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+            exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+          }
+          EOF
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
