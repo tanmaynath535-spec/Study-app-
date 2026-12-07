@@ -1,17 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Clock,
   FolderOpen,
-  Play,
   Plus,
-  Settings,
   Sparkles,
+  Star,
 } from 'lucide-react';
-import { getProjectColor } from '../../lib/constants';
 import { formatHomeHeaderDate, getTimeGreeting } from '../../lib/projectValidation';
 import { useAppStore } from '../../store/useAppStore';
 import { ProjectTileButton } from '../subjects/ProjectTileButton';
-import { CoverTile } from './CoverTile';
 import { HomeWidgetsSection } from './HomeWidgetsSection';
 
 export const HomeView: React.FC = () => {
@@ -19,51 +15,20 @@ export const HomeView: React.FC = () => {
   const files = useAppStore((s) => s.files);
   const topics = useAppStore((s) => s.topics);
   const openProject = useAppStore((s) => s.openProject);
-  const openFile = useAppStore((s) => s.openFile);
   const openCreateProjectSheet = useAppStore((s) => s.openCreateProjectSheet);
-  const setGlobalAddSheet = useAppStore((s) => s.setGlobalAddSheet);
-  const setSettingsModal = useAppStore((s) => s.setSettingsModal);
+  const toggleProjectFavorite = useAppStore((s) => s.toggleProjectFavorite);
   const openItemMenu = useAppStore((s) => s.openItemMenu);
 
   const [widgetsEditMode, setWidgetsEditMode] = useState(false);
 
   const activeProjects = useMemo(() => projects.filter((p) => !p.archived), [projects]);
-  const projectMap = useMemo(() => new Map(activeProjects.map((p) => [p.id, p])), [activeProjects]);
-
-  const activeFiles = useMemo(() => {
-    return files
-      .filter((f) => !f.archived)
-      .sort((a, b) => (b.lastOpenedAt || b.updatedAt) - (a.lastOpenedAt || a.updatedAt));
-  }, [files]);
-
-  const continueFiles = useMemo(() => activeFiles.slice(0, 10), [activeFiles]);
-  const recentFiles = useMemo(() => activeFiles.slice(0, 16), [activeFiles]);
+  const favoriteProjects = useMemo(
+    () => activeProjects.filter((project) => project.isFavorite),
+    [activeProjects]
+  );
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-safe">
-      {/* Music-App Top Header Row: Round Avatar + Customise + Combined (+ / Settings) Glass Pill */}
-      <header className="flex items-center justify-end pt-3 pb-4 gap-3">
-        {/* Combined Top-Right Liquid Glass Pill (+ & Settings) */}
-        <div className="rounded-full sn-glass p-1 flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            aria-label="Quick create or import"
-            onClick={() => setGlobalAddSheet(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.4} />
-          </button>
-          <button
-            type="button"
-            aria-label="Settings"
-            onClick={() => setSettingsModal(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
       {/* Greeting Header */}
       <div className="pb-4">
         <p className="text-[11px] font-bold tracking-[0.14em] uppercase sn-text-subtle">
@@ -80,36 +45,31 @@ export const HomeView: React.FC = () => {
         onToggleCustomiseMode={() => setWidgetsEditMode((v) => !v)}
       />
 
-      {/* Continue Section (Horizontal Cover Tile Carousel) */}
+      {/* Favorite Projects */}
       <section className="mt-7">
         <div className="flex items-center gap-2.5 mb-3.5">
           <div className="w-7 h-7 rounded-full sn-glass flex items-center justify-center sn-text">
-            <Play className="w-3.5 h-3.5 ml-0.5" fill="currentColor" />
+            <Star className="w-3.5 h-3.5" fill="currentColor" />
           </div>
-          <h2 className="text-[20px] font-bold tracking-tight sn-text">Continue</h2>
+          <h2 className="text-[20px] font-bold tracking-tight sn-text">Favorite projects</h2>
         </div>
 
-        {continueFiles.length === 0 ? (
-          <div className="rounded-[24px] sn-glass px-5 py-6 text-[13px] sn-text-muted flex items-center justify-between gap-3">
-            <span>No matching files yet. Tap + to create or import study materials.</span>
-            <button
-              type="button"
-              onClick={() => setGlobalAddSheet(true)}
-              className="shrink-0 h-9 px-4 rounded-full sn-glass-pill-active text-[12px] font-semibold"
-            >
-              Add file
-            </button>
+        {favoriteProjects.length === 0 ? (
+          <div className="rounded-[24px] sn-glass p-6 text-center text-[13px] sn-text-muted">
+            Star a project in Library to add it here.
           </div>
         ) : (
           <div className="flex items-start gap-3.5 overflow-x-auto no-scrollbar pb-1">
-            {continueFiles.map((file) => (
-              <CoverTile
-                key={file.id}
-                file={file}
-                project={file.projectId ? projectMap.get(file.projectId) : null}
-                size="carousel"
-                onOpen={() => void openFile(file.id)}
-                onLongPress={() => openItemMenu({ kind: 'file', id: file.id })}
+            {favoriteProjects.map((proj) => (
+              <ProjectTileButton
+                key={proj.id}
+                project={proj}
+                topicCount={topics.filter((t) => t.projectId === proj.id).length}
+                fileCount={files.filter((f) => f.projectId === proj.id && !f.archived).length}
+                layout="carousel"
+                onOpen={() => openProject(proj.id)}
+                onLongPress={() => openItemMenu({ kind: 'project', id: proj.id })}
+                onToggleFavorite={() => void toggleProjectFavorite(proj.id)}
               />
             ))}
           </div>
@@ -155,6 +115,7 @@ export const HomeView: React.FC = () => {
                   layout="carousel"
                   onOpen={() => openProject(proj.id)}
                   onLongPress={() => openItemMenu({ kind: 'project', id: proj.id })}
+                  onToggleFavorite={() => void toggleProjectFavorite(proj.id)}
                 />
               );
             })}
@@ -162,34 +123,6 @@ export const HomeView: React.FC = () => {
         )}
       </section>
 
-      {/* Recent Files Grid (Unboxed Cover Tiles) */}
-      <section className="mt-7 pb-4">
-        <div className="flex items-center gap-2.5 mb-3.5">
-          <div className="w-7 h-7 rounded-full sn-glass flex items-center justify-center sn-text">
-            <Clock className="w-3.5 h-3.5" />
-          </div>
-          <h2 className="text-[20px] font-bold tracking-tight sn-text">Recent files</h2>
-        </div>
-
-        {recentFiles.length === 0 ? (
-          <div className="rounded-[24px] sn-glass p-6 text-center text-[13px] sn-text-muted">
-            Your notebooks, PDFs, photos, and scans will appear here.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            {recentFiles.map((file) => (
-              <CoverTile
-                key={file.id}
-                file={file}
-                project={file.projectId ? projectMap.get(file.projectId) : null}
-                size="grid"
-                onOpen={() => void openFile(file.id)}
-                onLongPress={() => openItemMenu({ kind: 'file', id: file.id })}
-              />
-            ))}
-          </div>
-        )}
-      </section>
     </div>
   );
 };

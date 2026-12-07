@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { FolderOpen, Plus, Settings } from 'lucide-react';
+import { FolderOpen, Plus } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { CoverTile } from '../study/CoverTile';
 import { ProjectTileButton } from './ProjectTileButton';
@@ -11,10 +11,10 @@ export const LibraryView: React.FC = () => {
 
   const openProject = useAppStore((s) => s.openProject);
   const openFile = useAppStore((s) => s.openFile);
+  const toggleProjectFavorite = useAppStore((s) => s.toggleProjectFavorite);
   const toggleArchiveProject = useAppStore((s) => s.toggleArchiveProject);
   const openItemMenu = useAppStore((s) => s.openItemMenu);
   const setGlobalAddSheet = useAppStore((s) => s.setGlobalAddSheet);
-  const setSettingsModal = useAppStore((s) => s.setSettingsModal);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const activeFiles = useMemo(() => files.filter((f) => !f.archived), [files]);
@@ -22,37 +22,26 @@ export const LibraryView: React.FC = () => {
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-safe">
       <header className="pt-3 pb-4">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-[30px] font-extrabold tracking-tight sn-text">Library</h1>
-          <div className="rounded-full sn-glass p-1 flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              aria-label="Quick create or import"
-              onClick={() => setGlobalAddSheet(true)}
-              className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.4} />
-            </button>
-            <button
-              type="button"
-              aria-label="Settings"
-              onClick={() => setSettingsModal(true)}
-              className="w-9 h-9 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
+        <h1 className="text-[30px] font-extrabold tracking-tight sn-text">Library</h1>
       </header>
 
       {/* Projects Section */}
       <section className="mt-3">
-        <div className="flex items-center gap-2.5 mb-3.5">
-          <div className="w-7 h-7 rounded-full sn-glass flex items-center justify-center sn-text">
-            <FolderOpen className="w-3.5 h-3.5" />
+        <div className="flex items-center justify-between mb-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-full sn-glass flex items-center justify-center sn-text">
+              <FolderOpen className="w-3.5 h-3.5" />
+            </div>
+            <h2 className="text-[20px] font-bold tracking-tight sn-text">Projects</h2>
           </div>
-          <h2 className="text-[20px] font-bold tracking-tight sn-text">Projects</h2>
+          <button
+            type="button"
+            aria-label="Create or import"
+            onClick={() => setGlobalAddSheet(true)}
+            className="w-9 h-9 rounded-full sn-glass flex items-center justify-center sn-text hover:opacity-90 active:scale-95 transition"
+          >
+            <Plus className="w-4 h-4" strokeWidth={2.4} />
+          </button>
         </div>
 
         {projects.length === 0 ? (
@@ -79,6 +68,7 @@ export const LibraryView: React.FC = () => {
                   onOpen={() => openProject(proj.id)}
                   onLongPress={() => openItemMenu({ kind: 'project', id: proj.id })}
                   onRestoreArchived={() => void toggleArchiveProject(proj.id)}
+                  onToggleFavorite={() => void toggleProjectFavorite(proj.id)}
                 />
               );
             })}

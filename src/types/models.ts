@@ -289,6 +289,7 @@ export interface Project {
   color: ProjectColorId;
   icon: ProjectIconId;
   archived: boolean;
+  isFavorite?: boolean;
   order: number;
   createdAt: number;
   updatedAt: number;

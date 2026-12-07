@@ -256,6 +256,7 @@ interface AppStoreState {
   renameProject: (id: string, newName: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<Project | null>;
   toggleArchiveProject: (id: string) => Promise<void>;
+  toggleProjectFavorite: (id: string) => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
   deleteProjectWithUndo: (id: string) => Promise<void>;
   undoPendingDelete: () => Promise<void>;
@@ -692,6 +693,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       color: input.color,
       icon: input.icon,
       archived: false,
+      isFavorite: false,
       order: get().projects.length,
       createdAt: now,
       updatedAt: now,
@@ -743,6 +745,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ...orig,
       id: newProjId,
       name: copyName,
+      isFavorite: false,
       order: allProjs.length,
       createdAt: now,
       updatedAt: now,
@@ -843,6 +846,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
     await get().refreshAll();
     get().showToast(nextArchived ? `Archived "${proj.name}"` : `Restored "${proj.name}"`);
+  },
+
+  toggleProjectFavorite: async (id) => {
+    const project = await db.projects.get(id);
+    if (!project) return;
+    await db.projects.update(id, {
+      isFavorite: !project.isFavorite,
+      updatedAt: Date.now(),
+    });
+    await get().refreshAll();
   },
 
   commitPendingDelete: async () => {

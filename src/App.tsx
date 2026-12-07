@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Home, Play, Plus, RotateCcw, X } from 'lucide-react';
+import { BookOpen, Home, Play, RotateCcw, Settings, X } from 'lucide-react';
 import { NotebookEditor } from './components/editor/NotebookEditor';
 import { ScanModal } from './components/editor/ScanModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -442,14 +442,14 @@ export default function App() {
 
               <button
                 type="button"
-                data-testid="floating-add-btn"
-                aria-label="Create or import"
-                onClick={() => setGlobalAddSheet(true)}
+                data-testid="floating-settings-btn"
+                aria-label="Settings"
+                onClick={() => setSettingsModal(true)}
                 className={`pointer-events-auto rounded-full sn-glass-strong sn-text flex items-center justify-center shrink-0 active:scale-95 transition-all duration-200 ${
                   navCompacted ? 'w-11 h-11' : 'w-14 h-14'
                 }`}
               >
-                <Plus className={navCompacted ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={2.4} />
+                <Settings className={navCompacted ? 'w-5 h-5' : 'w-6 h-6'} />
               </button>
             </div>
           </div>
