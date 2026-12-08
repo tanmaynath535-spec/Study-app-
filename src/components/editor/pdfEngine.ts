@@ -18,8 +18,10 @@ import { extractDominantHexFromPixels } from '../../lib/themeWallpaper';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-export const MAX_PDF_BITMAP_CACHE = 8;
+export const MAX_PDF_BITMAP_CACHE = 6;
 export const MAX_CONCURRENT_PDF_RENDERS = 2;
+export const MAX_PDF_DOC_PROXIES = 2;
+export const MAX_THUMB_URL_CACHE = 32;
 
 export interface CachedPdfBitmap {
   bitmap: ImageBitmap;
@@ -38,10 +40,14 @@ export interface PdfRenderOptions {
   signal?: AbortSignal;
   priority?: number;
   allowLargerCached?: boolean;
+  blobId?: string;
+  pageNumber?: number;
 }
 
 interface QueuedRenderJob {
   priority: number;
+  blobId?: string;
+  pageNumber?: number;
   signal?: AbortSignal;
   run: () => Promise<void>;
   onCancel: () => void;
@@ -49,19 +55,33 @@ interface QueuedRenderJob {
 
 const docCache = new Map<string, pdfjsLib.PDFDocumentProxy>();
 const pageBitmapCache = new Map<string, StoredPdfBitmapEntry>();
+const pendingCloseTimers = new Map<CachedPdfBitmap, number>();
 const inFlightRenders = new Map<
   string,
-  { promise: Promise<CachedPdfBitmap | null>; waiters: number; cancelUnderlying: () => void }
+  {
+    blobId?: string;
+    pageNumber?: number;
+    promise: Promise<CachedPdfBitmap | null>;
+    waiters: number;
+    cancelUnderlying: () => void;
+  }
 >();
 const pageImageBoxesCache = new Map<string, PageRect[]>();
 const pageTextCache = new Map<string, { fullText: string; spans: PdfTextSpan[] }>();
+const thumbUrlCache = new Map<string, string>();
+const fileGenerations = new Map<string, number>();
+let globalReleaseGen = 0;
+
+function getBlobGeneration(blobId: string): number {
+  return (fileGenerations.get(blobId) ?? 0) + globalReleaseGen * 1_000_000;
+}
 
 let activeRenderWorkers = 0;
 const pendingRenderQueue: QueuedRenderJob[] = [];
 
 function pumpRenderQueue(): void {
   while (activeRenderWorkers < MAX_CONCURRENT_PDF_RENDERS && pendingRenderQueue.length > 0) {
-    // Pick highest priority (or latest visible page) job cleanly
+    // Pick highest priority job cleanly (active page -> next in direction -> outer window)
     let bestIdx = 0;
     for (let i = 1; i < pendingRenderQueue.length; i++) {
       if (pendingRenderQueue[i].priority > pendingRenderQueue[bestIdx].priority) {
@@ -85,13 +105,16 @@ function pumpRenderQueue(): void {
 function enqueuePdfRenderSlot<T>(
   fn: () => Promise<T>,
   priority = 10,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  meta?: { blobId?: string; pageNumber?: number }
 ): Promise<T | null> {
   if (signal?.aborted) return Promise.resolve(null);
   return new Promise<T | null>((resolve, reject) => {
     let settled = false;
     const job: QueuedRenderJob = {
       priority,
+      blobId: meta?.blobId,
+      pageNumber: meta?.pageNumber,
       signal,
       run: async () => {
         if (settled || signal?.aborted) {
@@ -151,6 +174,11 @@ export interface PdfTextSpan {
 
 function closeCachedEntry(entry: CachedPdfBitmap | undefined): void {
   if (!entry) return;
+  const pendingTimer = pendingCloseTimers.get(entry);
+  if (pendingTimer !== undefined && typeof window !== 'undefined') {
+    window.clearTimeout(pendingTimer);
+    pendingCloseTimers.delete(entry);
+  }
   try {
     entry.bitmap.close();
   } catch {
@@ -161,7 +189,11 @@ function closeCachedEntry(entry: CachedPdfBitmap | undefined): void {
 function scheduleBitmapClose(entry: CachedPdfBitmap | undefined): void {
   if (!entry) return;
   if (typeof window !== 'undefined') {
-    window.setTimeout(() => closeCachedEntry(entry), 600);
+    const t = window.setTimeout(() => {
+      pendingCloseTimers.delete(entry);
+      closeCachedEntry(entry);
+    }, 350);
+    pendingCloseTimers.set(entry, t);
   } else {
     closeCachedEntry(entry);
   }
@@ -174,6 +206,50 @@ function isRenderCancelledError(err: unknown): boolean {
   return name === 'RenderingCancelledException' || msg.toLowerCase().includes('cancelled');
 }
 
+export function getCachedPageThumbnailUrlSync(pageId: string): string | null {
+  const url = thumbUrlCache.get(pageId) ?? null;
+  if (url) {
+    thumbUrlCache.delete(pageId);
+    thumbUrlCache.set(pageId, url);
+  }
+  return url;
+}
+
+export async function loadCachedPageThumbnailUrl(pageId: string): Promise<string | null> {
+  const cached = getCachedPageThumbnailUrlSync(pageId);
+  if (cached) return cached;
+  const blob = await loadPageThumbnailBlob(pageId);
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  if (thumbUrlCache.size >= MAX_THUMB_URL_CACHE) {
+    const oldest = thumbUrlCache.keys().next().value;
+    if (oldest) {
+      const oldUrl = thumbUrlCache.get(oldest);
+      thumbUrlCache.delete(oldest);
+      if (oldUrl) URL.revokeObjectURL(oldUrl);
+    }
+  }
+  thumbUrlCache.set(pageId, url);
+  return url;
+}
+
+export function clearThumbnailUrlCache(): void {
+  for (const url of thumbUrlCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  thumbUrlCache.clear();
+}
+
+function disposePdfProxy(proxy: pdfjsLib.PDFDocumentProxy | undefined): void {
+  if (!proxy) return;
+  const maybeDestroy = (proxy as unknown as { destroy?: () => Promise<void> }).destroy;
+  if (typeof maybeDestroy === 'function') {
+    void maybeDestroy.call(proxy).catch(() => void proxy.cleanup().catch(() => undefined));
+  } else {
+    void proxy.cleanup().catch(() => undefined);
+  }
+}
+
 export async function loadPdfProxy(blobId: string): Promise<pdfjsLib.PDFDocumentProxy | null> {
   if (docCache.has(blobId)) {
     const existing = docCache.get(blobId)!;
@@ -181,9 +257,11 @@ export async function loadPdfProxy(blobId: string): Promise<pdfjsLib.PDFDocument
     docCache.set(blobId, existing);
     return existing;
   }
+  const gen = getBlobGeneration(blobId);
   const blob = await loadBlob(blobId);
-  if (!blob) return null;
+  if (!blob || getBlobGeneration(blobId) !== gen) return null;
   const buf = await blob.arrayBuffer();
+  if (getBlobGeneration(blobId) !== gen) return null;
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(buf),
     cMapUrl: '/pdfjs/cmaps/',
@@ -193,42 +271,163 @@ export async function loadPdfProxy(blobId: string): Promise<pdfjsLib.PDFDocument
     wasmUrl: '/pdfjs/wasm/',
   });
   const proxy = await loadingTask.promise;
-  if (docCache.size >= 4) {
+  if (getBlobGeneration(blobId) !== gen) {
+    disposePdfProxy(proxy);
+    return null;
+  }
+  while (docCache.size >= MAX_PDF_DOC_PROXIES) {
     const oldestId = docCache.keys().next().value;
-    if (oldestId) {
-      const oldProxy = docCache.get(oldestId);
-      docCache.delete(oldestId);
-      void oldProxy?.cleanup();
-    }
+    if (!oldestId) break;
+    const oldProxy = docCache.get(oldestId);
+    docCache.delete(oldestId);
+    disposePdfProxy(oldProxy);
   }
   docCache.set(blobId, proxy);
   return proxy;
 }
 
-export function evictPdfPagesOutsideWindow(
+export function cancelPdfRendersOutsideWindow(
   blobId: string,
-  activePageNumber: number,
-  radius = 3
+  keepPageNumbers: Set<number>
 ): void {
-  const prefix = `${blobId}:`;
-  for (const [key, stored] of pageBitmapCache.entries()) {
-    if (!key.startsWith(prefix)) continue;
-    const rest = key.slice(prefix.length);
-    const pageNum = parseInt(rest.split(':')[0] || '0', 10);
-    if (pageNum > 0 && Math.abs(pageNum - activePageNumber) > radius) {
-      pageBitmapCache.delete(key);
-      closeCachedEntry(stored.entry);
+  for (let i = pendingRenderQueue.length - 1; i >= 0; i--) {
+    const job = pendingRenderQueue[i];
+    if (
+      job.blobId === blobId &&
+      typeof job.pageNumber === 'number' &&
+      !keepPageNumbers.has(job.pageNumber)
+    ) {
+      pendingRenderQueue.splice(i, 1);
+      job.onCancel();
+    }
+  }
+  for (const [key, rec] of inFlightRenders.entries()) {
+    if (
+      rec.blobId === blobId &&
+      typeof rec.pageNumber === 'number' &&
+      !keepPageNumbers.has(rec.pageNumber)
+    ) {
+      rec.cancelUnderlying();
+      inFlightRenders.delete(key);
     }
   }
 }
 
+export function evictPdfPagesOutsideWindow(
+  blobId: string,
+  activePageOrKeepSet: number | Set<number>,
+  radius = 2
+): void {
+  const prefix = `${blobId}:`;
+  const keepSet = typeof activePageOrKeepSet === 'number' ? null : activePageOrKeepSet;
+  for (const [key, stored] of pageBitmapCache.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const pageNum = parseInt(rest.split(':')[0] || '0', 10);
+    if (pageNum <= 0) continue;
+    const shouldKeep = keepSet
+      ? keepSet.has(pageNum)
+      : Math.abs(pageNum - (activePageOrKeepSet as number)) <= radius;
+    if (!shouldKeep) {
+      pageBitmapCache.delete(key);
+      closeCachedEntry(stored.entry);
+    }
+  }
+  if (keepSet) {
+    cancelPdfRendersOutsideWindow(blobId, keepSet);
+  }
+}
+
+export function releaseFilePdfResources(blobId?: string): void {
+  if (!blobId) {
+    globalReleaseGen += 1;
+    clearAllPdfCaches();
+    clearThumbnailUrlCache();
+    for (const [id, proxy] of docCache.entries()) {
+      docCache.delete(id);
+      disposePdfProxy(proxy);
+    }
+    return;
+  }
+
+  fileGenerations.set(blobId, (fileGenerations.get(blobId) ?? 0) + 1);
+  cancelPdfRendersOutsideWindow(blobId, new Set<number>());
+
+  const prefix = `${blobId}:`;
+  for (const [key, stored] of pageBitmapCache.entries()) {
+    if (key.startsWith(prefix)) {
+      pageBitmapCache.delete(key);
+      closeCachedEntry(stored.entry);
+    }
+  }
+  for (const key of pageTextCache.keys()) {
+    if (key.startsWith(prefix)) pageTextCache.delete(key);
+  }
+  for (const key of pageImageBoxesCache.keys()) {
+    if (key.startsWith(prefix)) pageImageBoxesCache.delete(key);
+  }
+  const proxy = docCache.get(blobId);
+  if (proxy) {
+    docCache.delete(blobId);
+    disposePdfProxy(proxy);
+  }
+  clearThumbnailUrlCache();
+}
+
 export function clearAllPdfCaches(): void {
+  for (let i = pendingRenderQueue.length - 1; i >= 0; i--) {
+    const [job] = pendingRenderQueue.splice(i, 1);
+    job?.onCancel();
+  }
+  for (const rec of inFlightRenders.values()) {
+    rec.cancelUnderlying();
+  }
+  inFlightRenders.clear();
   for (const stored of pageBitmapCache.values()) {
     closeCachedEntry(stored.entry);
   }
   pageBitmapCache.clear();
   pageImageBoxesCache.clear();
   pageTextCache.clear();
+}
+
+export function getPdfCacheCounts(): {
+  bitmaps: number;
+  docs: number;
+  queued: number;
+  inFlight: number;
+  thumbUrls: number;
+  textEntries: number;
+  imageBoxEntries: number;
+} {
+  return {
+    bitmaps: pageBitmapCache.size,
+    docs: docCache.size,
+    queued: pendingRenderQueue.length,
+    inFlight: inFlightRenders.size,
+    thumbUrls: thumbUrlCache.size,
+    textEntries: pageTextCache.size,
+    imageBoxEntries: pageImageBoxesCache.size,
+  };
+}
+
+export function getCachedPdfBitmapSync(
+  blobId: string,
+  pageNumber: number,
+  extraRotation = 0
+): CachedPdfBitmap | null {
+  const normRot = ((extraRotation % 360) + 360) % 360;
+  const pageKey = `${blobId}:${pageNumber}`;
+  const stored = pageBitmapCache.get(pageKey);
+  if (
+    stored &&
+    stored.rot === normRot &&
+    stored.entry.width > 0 &&
+    stored.entry.height > 0
+  ) {
+    return stored.entry;
+  }
+  return null;
 }
 
 export async function renderPdfPageToBitmap(
@@ -298,6 +497,8 @@ export async function renderPdfPageToBitmap(
   let cancelledByAllWaiters = false;
 
   const record = {
+    blobId,
+    pageNumber,
     waiters: 1,
     cancelUnderlying: () => {
       cancelledByAllWaiters = true;
@@ -323,20 +524,22 @@ export async function renderPdfPageToBitmap(
     );
   }
 
+  const renderGen = getBlobGeneration(blobId);
+
   record.promise = enqueuePdfRenderSlot(
     async (): Promise<CachedPdfBitmap | null> => {
-      if (cancelledByAllWaiters || opts.signal?.aborted) return null;
+      if (cancelledByAllWaiters || opts.signal?.aborted || getBlobGeneration(blobId) !== renderGen) return null;
 
       const proxy = await loadPdfProxy(blobId);
-      if (!proxy) {
-        throw new Error('PDF file missing from local storage');
+      if (!proxy || getBlobGeneration(blobId) !== renderGen) {
+        return null;
       }
       if (pageNumber < 1 || pageNumber > proxy.numPages) {
         throw new Error(`Invalid PDF page ${pageNumber}`);
       }
 
       const page = await proxy.getPage(pageNumber);
-      if (cancelledByAllWaiters || opts.signal?.aborted) return null;
+      if (cancelledByAllWaiters || opts.signal?.aborted || getBlobGeneration(blobId) !== renderGen) return null;
 
       const totalRot = (page.rotate + normRot) % 360;
       const vp1 = page.getViewport({ scale: 1, rotation: totalRot });
@@ -359,9 +562,13 @@ export async function renderPdfPageToBitmap(
       try {
         activeRenderTask = page.render({ canvasContext: ctx, viewport: vp, canvas });
         await activeRenderTask.promise;
-        if (cancelledByAllWaiters || opts.signal?.aborted) return null;
+        if (cancelledByAllWaiters || opts.signal?.aborted || getBlobGeneration(blobId) !== renderGen) return null;
 
         const bitmap = await createImageBitmap(canvas);
+        if (cancelledByAllWaiters || opts.signal?.aborted || getBlobGeneration(blobId) !== renderGen) {
+          bitmap.close();
+          return null;
+        }
         const entry: CachedPdfBitmap = {
           bitmap,
           width: canvas.width,
@@ -393,7 +600,8 @@ export async function renderPdfPageToBitmap(
       }
     },
     opts.priority ?? 10,
-    opts.signal
+    opts.signal,
+    { blobId, pageNumber }
   );
 
   inFlightRenders.set(key, record);
@@ -516,7 +724,8 @@ export async function getOrCreatePdfPageThumbnailBlob(
         }
       },
       1,
-      signal
+      signal,
+      { blobId: pdfBlobId, pageNumber: pdfPageNumber }
     );
 
     if (rendered && !signal?.aborted) {
@@ -588,11 +797,15 @@ export async function extractPdfPageText(
   const cached = pageTextCache.get(cacheKey);
   if (cached) return cached;
 
+  const gen = getBlobGeneration(blobId);
   const proxy = await loadPdfProxy(blobId);
-  if (!proxy || pageNumber < 1 || pageNumber > proxy.numPages) {
+  if (!proxy || pageNumber < 1 || pageNumber > proxy.numPages || getBlobGeneration(blobId) !== gen) {
     return { fullText: '', spans: [] };
   }
   const page = await proxy.getPage(pageNumber);
+  if (getBlobGeneration(blobId) !== gen) {
+    return { fullText: '', spans: [] };
+  }
   const totalRot = (page.rotate + normRot) % 360;
   const vp1 = page.getViewport({ scale: 1, rotation: totalRot });
   const fitScale = Math.min(
@@ -601,6 +814,9 @@ export async function extractPdfPageText(
   );
   const vp = page.getViewport({ scale: fitScale, rotation: totalRot });
   const content = await page.getTextContent();
+  if (getBlobGeneration(blobId) !== gen) {
+    return { fullText: '', spans: [] };
+  }
 
   const spans: PdfTextSpan[] = [];
   const parts: string[] = [];
@@ -616,6 +832,9 @@ export async function extractPdfPageText(
     }
   }
   const result = { fullText: parts.join(' '), spans };
+  if (getBlobGeneration(blobId) !== gen) {
+    return result;
+  }
   if (pageTextCache.size >= 36) {
     const oldest = pageTextCache.keys().next().value;
     if (oldest) pageTextCache.delete(oldest);
@@ -636,10 +855,12 @@ export async function extractPdfPageImageRects(
   const cached = pageImageBoxesCache.get(cacheKey);
   if (cached) return cached;
 
+  const gen = getBlobGeneration(blobId);
   try {
     const proxy = await loadPdfProxy(blobId);
-    if (!proxy || pageNumber < 1 || pageNumber > proxy.numPages) return [];
+    if (!proxy || pageNumber < 1 || pageNumber > proxy.numPages || getBlobGeneration(blobId) !== gen) return [];
     const page = await proxy.getPage(pageNumber);
+    if (getBlobGeneration(blobId) !== gen) return [];
     const totalRot = (page.rotate + normRot) % 360;
     const vp1 = page.getViewport({ scale: 1, rotation: totalRot });
     const fitScale = Math.min(
@@ -648,6 +869,7 @@ export async function extractPdfPageImageRects(
     );
     const vp = page.getViewport({ scale: fitScale, rotation: totalRot });
     const opList = await page.getOperatorList();
+    if (getBlobGeneration(blobId) !== gen) return [];
     const ops: PdfOpsCodeMap = {
       save: pdfjsLib.OPS.save,
       restore: pdfjsLib.OPS.restore,
@@ -666,6 +888,7 @@ export async function extractPdfPageImageRects(
       pageHeight,
       ops
     );
+    if (getBlobGeneration(blobId) !== gen) return boxes;
     if (pageImageBoxesCache.size >= 36) {
       const oldest = pageImageBoxesCache.keys().next().value;
       if (oldest) pageImageBoxesCache.delete(oldest);

@@ -5,6 +5,7 @@ import type {
   ReadingMode,
   StudyFile,
 } from '../types/models';
+import { computeLivePageWindow } from './livePageWindow';
 
 export const EDGE_ZONE_MIN_PX = 28;
 export const EDGE_ZONE_MAX_PX = 64;
@@ -64,26 +65,19 @@ export function getDisplaySpreadSlots(
 
 /**
  * Returns sorted unique page indices that must stay mounted & rendered in Page Turn mode:
- * current spread + 1 previous + 1 next spread/page, keeping memory strictly bounded.
+ * - Single-page: current page + 2 pages left + 2 pages right (5 pages)
+ * - Two-page spread: visible spread + 2 pages on each side (up to 6 pages)
  */
 export function getVisibleWindowIndices(
   anchorIdx: number,
   totalPages: number,
   isSpread: boolean
 ): number[] {
-  if (totalPages <= 0) return [];
-  const clamped = Math.max(0, Math.min(totalPages - 1, Math.floor(anchorIdx)));
-  const step = isSpread ? 2 : 1;
-  const set = new Set<number>();
-  for (const baseOffset of [-step, 0, step]) {
-    const spread = getSpreadPageIndices(
-      Math.max(0, Math.min(totalPages - 1, clamped + baseOffset)),
-      totalPages,
-      isSpread
-    );
-    for (const i of spread) set.add(i);
-  }
-  return Array.from(set).sort((a, b) => a - b);
+  return computeLivePageWindow(anchorIdx, totalPages, {
+    readingMode: 'pageTurn',
+    isSpread,
+    radius: 2,
+  });
 }
 
 /**

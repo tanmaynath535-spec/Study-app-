@@ -35,7 +35,7 @@ import {
   type Point2D,
 } from '../../lib/geometry';
 import { buildInkOutline, drawFreehandPolygon, getStrokeBoundingBox } from '../../lib/ink';
-import { isPageWithinVirtualWindow } from '../../lib/panZoom';
+import { resolveEffectivePageRenderZoom } from '../../lib/livePageWindow';
 import {
   buildImageFilterCss,
   findNearestSpanIndex,
@@ -65,6 +65,8 @@ import type {
 import {
   extractPdfPageImageRects,
   extractPdfPageText,
+  getCachedPageThumbnailUrlSync,
+  getCachedPdfBitmapSync,
   renderPdfPageToBitmap,
   type CachedPdfBitmap,
   type PdfTextSpan,
@@ -80,6 +82,9 @@ interface VirtualizedPageSurfaceProps {
   page: StudyPage;
   pageIndex: number;
   isWithinWindow: boolean;
+  isOnScreen?: boolean;
+  isPausedForFastMove?: boolean;
+  renderPriority?: number;
   isCurrentPage: boolean;
   settledScale: number;
   settledRelativeZoom: number;
@@ -111,16 +116,32 @@ interface VirtualizedPageSurfaceProps {
   leafSide?: 'single' | 'left' | 'right';
 }
 
+const MAX_IMAGE_CACHE = 24;
 const imageCache = new Map<string, HTMLImageElement>();
 
 function setCachedImage(blobId: string, img: HTMLImageElement) {
   if (imageCache.has(blobId)) {
     imageCache.delete(blobId);
-  } else if (imageCache.size >= 40) {
+  } else if (imageCache.size >= MAX_IMAGE_CACHE) {
     const oldestKey = imageCache.keys().next().value;
-    if (oldestKey) imageCache.delete(oldestKey);
+    if (oldestKey) {
+      const oldImg = imageCache.get(oldestKey);
+      imageCache.delete(oldestKey);
+      if (oldImg) oldImg.src = '';
+    }
   }
   imageCache.set(blobId, img);
+}
+
+export function clearEditorImageCache(): void {
+  for (const img of imageCache.values()) {
+    img.src = '';
+  }
+  imageCache.clear();
+}
+
+export function getEditorImageCacheSize(): number {
+  return imageCache.size;
 }
 
 function useLoadedImage(blobId: string | undefined): HTMLImageElement | null {
@@ -161,10 +182,12 @@ function useLoadedImage(blobId: string | undefined): HTMLImageElement | null {
   return img;
 }
 
-const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = ({
+const MountedPageSurface: React.FC<VirtualizedPageSurfaceProps> = ({
   page,
   pageIndex,
   isWithinWindow,
+  isOnScreen = true,
+  renderPriority = 15,
   isCurrentPage,
   settledScale,
   settledRelativeZoom,
@@ -199,8 +222,12 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [isVisible, setIsVisible] = useState(pageIndex <= 2);
-  const [pdfBitmap, setPdfBitmap] = useState<CachedPdfBitmap | null>(null);
+  const pageRot = page.rotationDeg ?? 0;
+  const [pdfBitmap, setPdfBitmap] = useState<CachedPdfBitmap | null>(() =>
+    page.pdfBlobId && page.pdfPageNumber
+      ? getCachedPdfBitmapSync(page.pdfBlobId, page.pdfPageNumber, pageRot)
+      : null
+  );
   const pdfBitmapRef = useRef<CachedPdfBitmap | null>(null);
   pdfBitmapRef.current = pdfBitmap;
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -224,8 +251,15 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   const latestElementsRef = useRef<PageElement[]>(page.elements);
   latestElementsRef.current = localElements;
 
-  const isMountedCanvas = isVisible && isWithinWindow;
+  const isMountedCanvas = isWithinWindow;
   const isEditOrSelectTool = tool === 'edit' || tool === 'select';
+  // Zoom sharpness (>100%) only applies to pages currently visible on screen
+  const effectiveRenderZoom = resolveEffectivePageRenderZoom(settledRelativeZoom, isOnScreen);
+  const effectiveRenderScale =
+    effectiveRenderZoom === settledRelativeZoom
+      ? settledScale
+      : settledScale / Math.max(1, settledRelativeZoom);
+  void onFocusPage;
 
   const pointerMachineRef = useRef(createPointerMachine());
   useEffect(() => {
@@ -260,17 +294,18 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   const [imgTick, setImgTick] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const imgs = localElements.filter((e): e is ImageElement => e.type === 'image');
     for (const im of imgs) {
       if (!imageCache.has(im.blobId)) {
         loadBlob(im.blobId)
           .then((blob) => {
-            if (!blob) return;
+            if (!blob || cancelled) return;
             const url = URL.createObjectURL(blob);
             const el = new Image();
             el.onload = () => {
               setCachedImage(im.blobId, el);
-              setImgTick((t) => t + 1);
+              if (!cancelled) setImgTick((t) => t + 1);
               URL.revokeObjectURL(url);
             };
             el.onerror = () => {
@@ -281,76 +316,46 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
           .catch(() => undefined);
       }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [localElements]);
 
-  // Activate visibility promptly once a page settles inside the active ±2 virtual window
+  // Release GPU canvas buffers & timers immediately when page leaves live window / unmounts
   useEffect(() => {
-    if (!isWithinWindow) {
-      setIsVisible(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setIsVisible(true);
-    }, isCurrentPage ? 16 : 50);
-    return () => window.clearTimeout(timer);
-  }, [isWithinWindow, isCurrentPage]);
-
-  // Lazy visibility near viewport (debounced so rapid multi-page jumps don't flood PDF.js with skipped pages)
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    let timer: number | null = null;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            onFocusPage(pageIndex);
-            if (!timer) {
-              timer = window.setTimeout(() => {
-                timer = null;
-                setIsVisible(true);
-              }, 50);
-            }
-          } else if (timer) {
-            window.clearTimeout(timer);
-            timer = null;
-          }
-        }
-      },
-      { rootMargin: '550px 0px' }
-    );
-    obs.observe(el);
+    const bgCanvas = bgCanvasRef.current;
+    const activeCanvas = activeCanvasRef.current;
     return () => {
-      if (timer) window.clearTimeout(timer);
-      obs.disconnect();
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (shapeSnapTimerRef.current !== null) {
+        window.clearTimeout(shapeSnapTimerRef.current);
+        shapeSnapTimerRef.current = null;
+      }
+      pdfBitmapRef.current = null;
+      if (bgCanvas) {
+        bgCanvas.width = 0;
+        bgCanvas.height = 0;
+      }
+      if (activeCanvas) {
+        activeCanvas.width = 0;
+        activeCanvas.height = 0;
+      }
     };
-  }, [pageIndex, onFocusPage]);
-
-  // Release GPU canvas buffers for pages outside the active virtual window (+/-2 pages)
-  useEffect(() => {
-    if (isMountedCanvas) return;
-    setPdfBitmap(null);
-    if (bgCanvasRef.current) {
-      bgCanvasRef.current.width = 0;
-      bgCanvasRef.current.height = 0;
-    }
-    if (activeCanvasRef.current) {
-      activeCanvasRef.current.width = 0;
-      activeCanvasRef.current.height = 0;
-    }
-  }, [isMountedCanvas]);
+  }, []);
 
   const dpr = typeof window !== 'undefined' ? Math.min(3.0, window.devicePixelRatio || 1) : 1;
-  const pageRot = page.rotationDeg ?? 0;
 
-  // 2-Pass zero-flicker PDF rendering with AbortSignal cancellation + priority queue
+  // 2-Pass zero-flicker PDF rendering with AbortSignal cancellation + directional priority queue
   useEffect(() => {
     if (!isMountedCanvas || !page.pdfBlobId || !page.pdfPageNumber) return;
     let cancelled = false;
     const ac = new AbortController();
-    const jobPriority = isCurrentPage ? 20 : 10;
+    const jobPriority = renderPriority ?? (isCurrentPage ? 30 : 14);
     setPdfError(null);
-    const targetRelZoom = Math.min(4.0, Math.max(1.0, settledRelativeZoom));
+    const targetRelZoom = Math.min(4.0, Math.max(1.0, effectiveRenderZoom));
 
     const run = async () => {
       if (!pdfBitmapRef.current) {
@@ -360,9 +365,9 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
             page.pdfPageNumber!,
             page.width,
             page.height,
-            0.85,
+            1.0,
             pageRot,
-            { dprOverride: 1, signal: ac.signal, priority: jobPriority + 5 }
+            { dprOverride: 1, signal: ac.signal, priority: jobPriority + 5, allowLargerCached: true }
           );
           if (!cancelled && previewEntry) {
             setPdfBitmap(previewEntry);
@@ -419,21 +424,22 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
   }, [
     isMountedCanvas,
     isCurrentPage,
+    renderPriority,
     page.pdfBlobId,
     page.pdfPageNumber,
     page.width,
     page.height,
     pageRot,
-    settledRelativeZoom,
+    effectiveRenderZoom,
     dpr,
     pdfRetryNonce,
   ]);
 
-  // Backing density for crisp ink/paper after zoom settles (never reallocated during pinch/pan!)
+  // Backing density for crisp ink/paper after zoom settles (only on-screen pages upgrade density!)
   const renderDensity = useMemo(() => {
     const maxScaleForMemory = Math.min(2800 / Math.max(1, page.width), 2800 / Math.max(1, page.height));
-    return Math.min(maxScaleForMemory, Math.max(1.5, settledScale * dpr));
-  }, [page.width, page.height, settledScale, dpr]);
+    return Math.min(maxScaleForMemory, Math.max(1.5, effectiveRenderScale * dpr));
+  }, [page.width, page.height, effectiveRenderScale, dpr]);
 
   // Draw static layer (paper + template + PDF bitmap + annotations + images + shapes + strokes)
   useEffect(() => {
@@ -1711,11 +1717,12 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
     <div
       ref={containerRef}
       data-testid={`page-surface-${pageIndex}`}
+      data-window-mounted="true"
+      data-render-zoom={effectiveRenderZoom.toFixed(2)}
       style={{ width: page.width, height: page.height }}
       className={`relative ${leafRadiusClass} ${leafShadowClass} overflow-hidden select-none shrink-0 bg-white touch-none`}
     >
-      {isMountedCanvas ? (
-        <>
+      <>
           <canvas
             ref={bgCanvasRef}
             style={{ width: page.width, height: page.height }}
@@ -2752,16 +2759,53 @@ const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (
             </div>
           )}
         </>
-      ) : (
-        <div
-          className="w-full h-full flex items-center justify-center text-xs text-slate-400"
-          style={{ backgroundColor: getPaperColor(page.paperColor).bgHex }}
-        >
-          Page {pageIndex + 1}
-        </div>
-      )}
     </div>
   );
+};
+
+const VirtualizedPageSurfaceComponent: React.FC<VirtualizedPageSurfaceProps> = (props) => {
+  const { page, pageIndex, isWithinWindow, isPausedForFastMove = false, leafSide } = props;
+
+  if (!isWithinWindow || isPausedForFastMove) {
+    const paper = getPaperColor(page.paperColor);
+    const cachedThumb = getCachedPageThumbnailUrlSync(page.id);
+    const leafRadiusClass =
+      leafSide === 'left'
+        ? 'rounded-l-[8px] rounded-r-[2px]'
+        : leafSide === 'right'
+          ? 'rounded-r-[8px] rounded-l-[2px]'
+          : 'rounded-[8px]';
+    const leafShadowClass = leafSide
+      ? 'shadow-[0_10px_28px_rgba(0,0,0,0.34)]'
+      : 'shadow-[0_12px_36px_rgba(0,0,0,0.45)]';
+
+    return (
+      <div
+        data-testid={`page-surface-${pageIndex}`}
+        data-window-mounted="false"
+        style={{
+          width: page.width,
+          height: page.height,
+          backgroundColor: paper.bgHex,
+        }}
+        className={`relative ${leafRadiusClass} ${leafShadowClass} overflow-hidden select-none shrink-0 flex items-center justify-center`}
+      >
+        {cachedThumb && (
+          <img
+            src={cachedThumb}
+            alt=""
+            decoding="async"
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none opacity-85"
+          />
+        )}
+        <span className="relative z-10 px-3 py-1 rounded-full bg-black/10 dark:bg-white/10 text-xs font-medium text-slate-500 tabular-nums">
+          Page {pageIndex + 1}
+        </span>
+      </div>
+    );
+  }
+
+  return <MountedPageSurface {...props} />;
 };
 
 export const VirtualizedPageSurface = React.memo(VirtualizedPageSurfaceComponent);

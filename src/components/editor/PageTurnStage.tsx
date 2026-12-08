@@ -92,6 +92,8 @@ interface PageTurnStageProps {
   onZoomLivePct?: (pct: number) => void;
   onStylusDetected?: () => void;
   onStageBackgroundClick?: () => void;
+  isPausedForFastMove?: boolean;
+  onSpreadModeChange?: (isSpread: boolean) => void;
 }
 
 interface ActiveTurnSession {
@@ -143,6 +145,8 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
       onZoomLivePct,
       onStylusDetected,
       onStageBackgroundClick,
+      isPausedForFastMove = false,
+      onSpreadModeChange,
     },
     ref
   ) => {
@@ -177,6 +181,10 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
 
     const effectiveSimpleMode = simpleMode || lowFpsFallback;
     const isSpread = isSpreadLayout(viewportDims.w, viewportDims.h);
+
+    useEffect(() => {
+      onSpreadModeChange?.(isSpread);
+    }, [isSpread, onSpreadModeChange]);
 
     const refPage = pages[currentPageIdx] ?? pages[0] ?? { width: 816, height: 1056 };
     const stageNaturalWidth = isSpread ? refPage.width * 2 + 4 : refPage.width;
@@ -347,8 +355,10 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
         const target = complete && !sess.isBoundaryBounce ? 1 : 0;
         let current = turnProgressRef.current;
         let vel = initialVelocity;
-        let lastTime = performance.now();
+        const animStartTime = performance.now();
+        let lastTime = animStartTime;
         slowFramesRef.current = 0;
+        let shouldDowngradeAfterTurn = false;
 
         if (complete && !sess.isBoundaryBounce) {
           if (soundEnabled) playSoftPaperTurnSound();
@@ -358,21 +368,22 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
         const step = (now: number) => {
           const dt = Math.max(4, now - lastTime);
           lastTime = now;
-          if (!effectiveSimpleMode && dt > 36) {
+          if (!effectiveSimpleMode && dt > 40) {
             slowFramesRef.current += 1;
-            if (slowFramesRef.current >= 4) {
-              setLowFpsFallback(true);
+            if (slowFramesRef.current >= 5) {
+              shouldDowngradeAfterTurn = true;
             }
           } else {
             slowFramesRef.current = 0;
           }
 
           const res = stepSpring(current, target, vel, dt, 260, 26);
-          current = res.value;
-          vel = res.velocity;
+          const timedOut = now - animStartTime >= 700;
+          current = timedOut ? target : res.value;
+          vel = timedOut ? 0 : res.velocity;
           applyTurnProgressDom(current, sess);
 
-          if (!res.settled) {
+          if (!res.settled && !timedOut) {
             turnAnimRafRef.current = requestAnimationFrame(step);
           } else {
             turnAnimRafRef.current = null;
@@ -383,6 +394,9 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
             setTurnSession(null);
             turnSessionRef.current = null;
             turnProgressRef.current = 0;
+            if (shouldDowngradeAfterTurn) {
+              setLowFpsFallback(true);
+            }
             if (complete && !sess.isBoundaryBounce) {
               onChangePage(sess.targetAnchorIdx);
             }
@@ -408,6 +422,14 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
         const curSpread = getSpreadPageIndices(currentPageIdx, pages.length, isSpread);
         if (curSpread.includes(clampedTarget) && explicitDeltaSign === undefined) {
           onChangePage(clampedTarget);
+          return;
+        }
+
+        if (explicitDeltaSign === undefined && Math.abs(clampedTarget - currentPageIdx) > 2) {
+          stopTurnAnim();
+          setTurnSession(null);
+          turnSessionRef.current = null;
+          onChangePage(clampedTarget, { isJump: true });
           return;
         }
 
@@ -961,6 +983,9 @@ export const PageTurnStage = forwardRef<PageTurnStageHandle, PageTurnStageProps>
             page={pg}
             pageIndex={idx}
             isWithinWindow={visibleWindow.has(idx) || turnSession?.targetAnchorIdx === idx}
+            isOnScreen={true}
+            isPausedForFastMove={isPausedForFastMove}
+            renderPriority={idx === currentPageIdx ? 30 : 22}
             isCurrentPage={idx === currentPageIdx}
             settledScale={fitScale * settledZoom}
             settledRelativeZoom={settledZoom}

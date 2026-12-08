@@ -65,6 +65,14 @@ import {
   movePageBetween,
   removePageAt,
 } from '../../lib/pageOperations';
+import {
+  computeClosestPageIndexForScrollOffset,
+  computeLivePageWindow,
+  computeScreenVisiblePageIndices,
+  getWindowPageRenderPriority,
+  isFastScrollVelocity,
+  orderWindowByPriority,
+} from '../../lib/livePageWindow';
 import { resolveFileReadingMode } from '../../lib/pageTurn';
 import {
   applyRubberBand,
@@ -72,7 +80,6 @@ import {
   clampRelativeZoom,
   computeFitScale,
   computePanBounds,
-  isPageWithinVirtualWindow,
   PAN_ZOOM_MAX,
   PAN_ZOOM_MIN,
   stepInertiaAndBounce,
@@ -107,13 +114,22 @@ import { PageTurnStage, type PageTurnStageHandle } from './PageTurnStage';
 import { PageManagerSheet } from './PageManagerSheet';
 import { runOnDeviceOCR } from './ocrService';
 import {
+  cancelPdfRendersOutsideWindow,
   evictPdfPagesOutsideWindow,
   extractPdfPageText,
+  getPdfCacheCounts,
+  loadCachedPageThumbnailUrl,
   loadPdfProxy,
+  releaseFilePdfResources,
   renderPdfCropToBlob,
   renderPdfPageToBitmap,
 } from './pdfEngine';
-import { VirtualizedPageSurface, type SmartPenConfig } from './VirtualizedPageSurface';
+import {
+  clearEditorImageCache,
+  getEditorImageCacheSize,
+  VirtualizedPageSurface,
+  type SmartPenConfig,
+} from './VirtualizedPageSurface';
 
 const PAGE_STACK_GAP = 24;
 const STAGE_PAD_X = 16;
@@ -136,7 +152,11 @@ export const NotebookEditor: React.FC = () => {
   const pages = pagesHistory.present;
 
   const [readingMode, setReadingMode] = useState<ReadingMode>('scroll');
+  const [isPageTurnSpread, setIsPageTurnSpread] = useState(false);
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
+  const [screenVisibleIndices, setScreenVisibleIndices] = useState<number[]>([0]);
+  const [isFastMoving, setIsFastMoving] = useState(false);
+  const [scrubPreviewIdx, setScrubPreviewIdx] = useState<number | null>(null);
   const [showPageManager, setShowPageManager] = useState(false);
   const [insertAtIndex, setInsertAtIndex] = useState<number | null>(null);
   const [backToPageIdx, setBackToPageIdx] = useState<number | null>(null);
@@ -186,7 +206,9 @@ export const NotebookEditor: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pageTurnStageRef = useRef<PageTurnStageHandle | null>(null);
-  const zoomMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pageCounterFastRef = useRef<HTMLSpanElement | null>(null);
+  const editorStatusFastRef = useRef<HTMLSpanElement | null>(null);
+  const targetZoomRef = useRef(1.0);
   const pageSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const replacePhotoInputRef = useRef<HTMLInputElement | null>(null);
@@ -198,6 +220,12 @@ export const NotebookEditor: React.FC = () => {
   fileRef.current = file;
   const readingModeRef = useRef<ReadingMode>('scroll');
   readingModeRef.current = readingMode;
+  const isPageTurnSpreadRef = useRef(false);
+  isPageTurnSpreadRef.current = isPageTurnSpread;
+  const displayZoomPctRef = useRef(100);
+  displayZoomPctRef.current = displayZoomPct;
+  const saveStatusRef = useRef<'Saved' | 'Saving…'>('Saved');
+  saveStatusRef.current = saveStatus;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -229,8 +257,22 @@ export const NotebookEditor: React.FC = () => {
   const transformRafRef = useRef<number | null>(null);
   const inertiaRafRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
+  const fastMoveTimerRef = useRef<number | null>(null);
+  const scrubCommitTimerRef = useRef<number | null>(null);
+  const isSliderDraggingRef = useRef(false);
+  const isFastMovingRef = useRef(false);
+  const scrollDirectionRef = useRef<-1 | 0 | 1>(1);
+  const lastScrollSampleRef = useRef<{ ty: number; t: number; pageIdx: number }>({
+    ty: 0,
+    t: 0,
+    pageIdx: 0,
+  });
+  const pagesCrossedSinceSettleRef = useRef(0);
+  const screenVisibleKeyRef = useRef('0');
   const currentPageIdxRef = useRef(0);
-  currentPageIdxRef.current = currentPageIdx;
+  if (!isFastMovingRef.current && scrubPreviewIdx === null) {
+    currentPageIdxRef.current = currentPageIdx;
+  }
 
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
@@ -256,6 +298,110 @@ export const NotebookEditor: React.FC = () => {
     [getViewportDims]
   );
 
+  const updateScreenVisibleFromTransform = useCallback(() => {
+    if (readingModeRef.current !== 'scroll') return;
+    const { h } = getViewportDims();
+    const cssScale = fitScaleRef.current * pzRef.current.zoom;
+    const nextVisible = computeScreenVisiblePageIndices(
+      pagesRef.current,
+      pzRef.current.ty,
+      cssScale,
+      h,
+      STAGE_PAD_TOP,
+      PAGE_STACK_GAP
+    );
+    const fallback = nextVisible.length > 0 ? nextVisible : [currentPageIdxRef.current];
+    const key = fallback.join(',');
+    if (key !== screenVisibleKeyRef.current) {
+      screenVisibleKeyRef.current = key;
+      setScreenVisibleIndices(fallback);
+    }
+  }, [getViewportDims]);
+
+  const settleFastMoveNow = useCallback(() => {
+    if (fastMoveTimerRef.current !== null) {
+      window.clearTimeout(fastMoveTimerRef.current);
+      fastMoveTimerRef.current = null;
+    }
+    if (transformRafRef.current !== null) {
+      cancelAnimationFrame(transformRafRef.current);
+      transformRafRef.current = null;
+    }
+    const wasFast = isFastMovingRef.current;
+    isFastMovingRef.current = false;
+    pagesCrossedSinceSettleRef.current = 0;
+
+    if (readingModeRef.current === 'scroll') {
+      const { h } = getViewportDims();
+      const { zoom, tx, ty } = pzRef.current;
+      const cssScale = fitScaleRef.current * zoom;
+      const stage = stageRef.current;
+      if (stage) {
+        stage.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${cssScale.toFixed(5)})`;
+      }
+      const resolvedIdx = computeClosestPageIndexForScrollOffset(
+        pagesRef.current,
+        ty,
+        cssScale,
+        h,
+        STAGE_PAD_TOP,
+        PAGE_STACK_GAP
+      );
+      currentPageIdxRef.current = resolvedIdx;
+      lastScrollSampleRef.current = { ty, t: performance.now(), pageIdx: resolvedIdx };
+      if (pageCounterFastRef.current) {
+        pageCounterFastRef.current.textContent = `${resolvedIdx + 1}/${pagesRef.current.length}`;
+      }
+      if (editorStatusFastRef.current) {
+        editorStatusFastRef.current.textContent = `${resolvedIdx + 1} / ${pagesRef.current.length} · ${displayZoomPctRef.current}% · ${saveStatusRef.current}`;
+      }
+    }
+
+    if (wasFast) {
+      setIsFastMoving(false);
+    }
+    setCurrentPageIdx(currentPageIdxRef.current);
+    updateScreenVisibleFromTransform();
+    const fCur = fileRef.current;
+    if (fCur && readingModeRef.current === 'scroll') {
+      void db.files.update(fCur.id, {
+        lastPageIndex: currentPageIdxRef.current,
+        lastScrollOffsetY: pzRef.current.ty,
+        lastZoom: pzRef.current.zoom,
+      });
+    }
+  }, [getViewportDims, updateScreenVisibleFromTransform]);
+
+  const markFastScrollMotion = useCallback(
+    (velocityPxPerMs: number, prevTy: number, nextTy: number, immediateSettleDelayMs = 140) => {
+      const dTy = nextTy - prevTy;
+      if (dTy < -0.5) scrollDirectionRef.current = 1;
+      else if (dTy > 0.5) scrollDirectionRef.current = -1;
+
+      const { h } = getViewportDims();
+      const bigJump = Math.abs(dTy) >= Math.max(480, h * 0.85);
+      if (bigJump || isFastScrollVelocity(velocityPxPerMs, pagesCrossedSinceSettleRef.current)) {
+        if (!isFastMovingRef.current) {
+          isFastMovingRef.current = true;
+          setIsFastMoving(true);
+          if (fileRef.current?.pdfBlobId) {
+            cancelPdfRendersOutsideWindow(fileRef.current.pdfBlobId, new Set<number>());
+          }
+        }
+      }
+      if (isFastMovingRef.current) {
+        if (fastMoveTimerRef.current !== null) {
+          window.clearTimeout(fastMoveTimerRef.current);
+        }
+        fastMoveTimerRef.current = window.setTimeout(() => {
+          fastMoveTimerRef.current = null;
+          settleFastMoveNow();
+        }, immediateSettleDelayMs);
+      }
+    },
+    [getViewportDims, settleFastMoveNow]
+  );
+
   const syncDomTransformNow = useCallback(() => {
     transformRafRef.current = null;
     const stage = stageRef.current;
@@ -267,21 +413,42 @@ export const NotebookEditor: React.FC = () => {
     // Update current page counter cleanly when crossing page centers
     const { h } = getViewportDims();
     const curPages = pagesRef.current;
-    const viewCenterY = (-ty + h * 0.28) / cssScale;
-    let accumY = STAGE_PAD_TOP;
-    let closestIdx = 0;
-    for (let i = 0; i < curPages.length; i++) {
-      const pageEnd = accumY + curPages[i].height;
-      if (viewCenterY <= pageEnd + PAGE_STACK_GAP * 0.5 || i === curPages.length - 1) {
-        closestIdx = i;
-        break;
-      }
-      accumY = pageEnd + PAGE_STACK_GAP;
-    }
+    const closestIdx = computeClosestPageIndexForScrollOffset(
+      curPages,
+      ty,
+      cssScale,
+      h,
+      STAGE_PAD_TOP,
+      PAGE_STACK_GAP
+    );
+
+    const prevSample = lastScrollSampleRef.current;
+    const now = performance.now();
+    const dTy = ty - prevSample.ty;
+    if (dTy < -0.5) scrollDirectionRef.current = 1;
+    else if (dTy > 0.5) scrollDirectionRef.current = -1;
+
     if (closestIdx !== currentPageIdxRef.current) {
+      pagesCrossedSinceSettleRef.current += Math.abs(closestIdx - currentPageIdxRef.current);
       currentPageIdxRef.current = closestIdx;
-      setCurrentPageIdx(closestIdx);
+      if (isFastMovingRef.current) {
+        // Ref-only DOM indicator updates during rapid movement — zero intermediate React page mounts
+        if (pageCounterFastRef.current) {
+          pageCounterFastRef.current.textContent = `${closestIdx + 1}/${curPages.length}`;
+        }
+        if (editorStatusFastRef.current) {
+          editorStatusFastRef.current.textContent = `${closestIdx + 1} / ${curPages.length} · ${displayZoomPctRef.current}% · ${saveStatusRef.current}`;
+        }
+      } else {
+        setCurrentPageIdx(closestIdx);
+      }
     }
+    lastScrollSampleRef.current = { ty, t: now, pageIdx: closestIdx };
+
+    if (!isFastMovingRef.current) {
+      updateScreenVisibleFromTransform();
+    }
+
     if (readingModeRef.current === 'scroll') {
       if (posSaveTimerRef.current) window.clearTimeout(posSaveTimerRef.current);
       posSaveTimerRef.current = window.setTimeout(() => {
@@ -294,7 +461,7 @@ export const NotebookEditor: React.FC = () => {
         });
       }, 280);
     }
-  }, [getViewportDims]);
+  }, [getViewportDims, updateScreenVisibleFromTransform]);
 
   const scheduleDomTransform = useCallback(() => {
     if (transformRafRef.current !== null) return;
@@ -303,18 +470,17 @@ export const NotebookEditor: React.FC = () => {
 
   const scheduleZoomSettle = useCallback(() => {
     if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
-    const pct = Math.round(pzRef.current.zoom * 100);
-    if (zoomMenuBtnRef.current) {
-      zoomMenuBtnRef.current.textContent = `${pct}%`;
-    }
+    targetZoomRef.current = pzRef.current.zoom;
+    setDisplayZoomPct(Math.round(pzRef.current.zoom * 100));
     settleTimerRef.current = window.setTimeout(() => {
       setDisplayZoomPct(Math.round(pzRef.current.zoom * 100));
       setSettledZoom(pzRef.current.zoom);
+      updateScreenVisibleFromTransform();
       if (pzRef.current.zoom > 1.45) {
         setViewVersion((v) => v + 1);
       }
     }, 150);
-  }, []);
+  }, [updateScreenVisibleFromTransform]);
 
   const stopAnimations = useCallback(() => {
     if (inertiaRafRef.current !== null) {
@@ -346,12 +512,18 @@ export const NotebookEditor: React.FC = () => {
     return () => ro.disconnect();
   }, [hasLoadedFile, readingMode, maxPageWidth, stageWidth, stageHeight, scheduleDomTransform]);
 
-  // Center horizontally & snap to page on load
+  // Center horizontally & snap to page on load (instant jump for far pages so intermediates never mount)
   const scrollToPage = useCallback(
     (idx: number, animated = false) => {
       const currentPages = pagesRef.current;
       if (idx < 0 || idx >= currentPages.length) return;
       stopAnimations();
+      const prevIdx = currentPageIdxRef.current;
+      if (idx !== prevIdx) {
+        scrollDirectionRef.current = idx > prevIdx ? 1 : -1;
+      }
+      const shouldAnimate = animated && Math.abs(idx - prevIdx) <= 2;
+
       let targetTop = STAGE_PAD_TOP;
       for (let i = 0; i < idx; i++) {
         targetTop += currentPages[i].height + PAGE_STACK_GAP;
@@ -367,9 +539,15 @@ export const NotebookEditor: React.FC = () => {
       const startTx = pzRef.current.tx;
       const startTy = pzRef.current.ty;
 
-      if (!animated) {
+      if (!shouldAnimate) {
         pzRef.current = { ...pzRef.current, tx: targetTx, ty: targetTy };
+        currentPageIdxRef.current = idx;
+        lastScrollSampleRef.current = { ty: targetTy, t: performance.now(), pageIdx: idx };
+        isFastMovingRef.current = false;
+        pagesCrossedSinceSettleRef.current = 0;
+        setIsFastMoving(false);
         scheduleDomTransform();
+        updateScreenVisibleFromTransform();
         setCurrentPageIdx(idx);
         return;
       }
@@ -389,11 +567,12 @@ export const NotebookEditor: React.FC = () => {
           inertiaRafRef.current = requestAnimationFrame(tick);
         } else {
           inertiaRafRef.current = null;
+          updateScreenVisibleFromTransform();
         }
       };
       inertiaRafRef.current = requestAnimationFrame(tick);
     },
-    [getViewportDims, getCurrentBounds, scheduleDomTransform, syncDomTransformNow, stopAnimations]
+    [getViewportDims, getCurrentBounds, scheduleDomTransform, syncDomTransformNow, stopAnimations, updateScreenVisibleFromTransform]
   );
 
   // Smoothly animate zoom around a focal viewport coordinate (e.g. double-tap or +/- buttons)
@@ -405,6 +584,8 @@ export const NotebookEditor: React.FC = () => {
       const fy = focalViewY ?? h / 2;
       const startState = { ...pzRef.current };
       const targetZoom = clampRelativeZoom(targetZoomRaw);
+      targetZoomRef.current = targetZoom;
+      setDisplayZoomPct(Math.round(targetZoom * 100));
       const endRaw = zoomAroundViewportPoint(startState, targetZoom, fx, fy, fitScale);
       const endBounds = computePanBounds(w, h, stageWidth, stageHeight, fitScale * targetZoom, 16);
       const clampedEnd = clampPanOffset(endRaw.tx, endRaw.ty, endBounds);
@@ -423,22 +604,33 @@ export const NotebookEditor: React.FC = () => {
           inertiaRafRef.current = requestAnimationFrame(step);
         } else {
           inertiaRafRef.current = null;
+          targetZoomRef.current = targetZoom;
           setDisplayZoomPct(Math.round(targetZoom * 100));
           setSettledZoom(targetZoom);
+          updateScreenVisibleFromTransform();
+          if (targetZoom > 1.45) {
+            setViewVersion((v) => v + 1);
+          }
         }
       };
       inertiaRafRef.current = requestAnimationFrame(step);
     },
-    [stopAnimations, getViewportDims, fitScale, stageWidth, stageHeight, syncDomTransformNow]
+    [stopAnimations, getViewportDims, fitScale, stageWidth, stageHeight, syncDomTransformNow, updateScreenVisibleFromTransform]
   );
 
-  // Load file & pages from Dexie
+  // Load file & pages from Dexie; dispose all resources cleanly on switch/close
   useEffect(() => {
     if (!openFileId) return;
     let active = true;
+    let loadedPdfBlobId: string | undefined;
     (async () => {
       const f = await db.files.get(openFileId);
-      if (!f || !active) return;
+      if (!f) return;
+      if (!active) {
+        if (f.pdfBlobId) releaseFilePdfResources(f.pdfBlobId);
+        return;
+      }
+      loadedPdfBlobId = f.pdfBlobId;
       const rawLoadedPages = await db.pages.where('fileId').equals(f.id).toArray();
       rawLoadedPages.sort((a, b) => a.order - b.order);
       const loadedPages = rawLoadedPages.map(stripSourceLabelsFromPage);
@@ -453,6 +645,10 @@ export const NotebookEditor: React.FC = () => {
       setSelectedIds([]);
       setEditingTextId(null);
       setBackToPageIdx(null);
+      setScrubPreviewIdx(null);
+      isFastMovingRef.current = false;
+      pagesCrossedSinceSettleRef.current = 0;
+      setIsFastMoving(false);
 
       const vw = viewportRef.current?.clientWidth || window.innerWidth;
       const maxW = loadedPages.reduce((m, p) => Math.max(m, p.width), 816);
@@ -482,39 +678,113 @@ export const NotebookEditor: React.FC = () => {
       pagesRef.current = loadedPages;
       fitScaleRef.current = fScale;
       pzRef.current = { zoom: restoredZoom, tx: centeredTx, ty: startTy };
+      targetZoomRef.current = restoredZoom;
       setSettledZoom(restoredZoom);
       setDisplayZoomPct(Math.round(restoredZoom * 100));
       currentPageIdxRef.current = startIdx;
+      lastScrollSampleRef.current = { ty: startTy, t: performance.now(), pageIdx: startIdx };
       setCurrentPageIdx(startIdx);
-      requestAnimationFrame(syncDomTransformNow);
+      screenVisibleKeyRef.current = String(startIdx);
+      setScreenVisibleIndices([startIdx]);
+      requestAnimationFrame(() => {
+        syncDomTransformNow();
+        updateScreenVisibleFromTransform();
+      });
     })();
 
     return () => {
       active = false;
+      if (loadedPdfBlobId) {
+        releaseFilePdfResources(loadedPdfBlobId);
+      }
+      clearEditorImageCache();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFileId, initialPageIndex]);
 
-  // Evict distant rendered PDF ImageBitmaps from GPU/RAM outside +/-3 pages + background pre-render nearby pages
+  // Exact bounded live window (5 pages in Scroll/single-page Turn; spread + 2 on each side in Spread mode)
+  const liveWindowIndices = useMemo(
+    () =>
+      computeLivePageWindow(currentPageIdx, pages.length, {
+        readingMode,
+        isSpread: readingMode === 'pageTurn' && isPageTurnSpread,
+        radius: 2,
+      }),
+    [currentPageIdx, pages.length, readingMode, isPageTurnSpread]
+  );
+  const liveWindowSet = useMemo(() => new Set(liveWindowIndices), [liveWindowIndices]);
+  const screenVisibleSet = useMemo(() => new Set(screenVisibleIndices), [screenVisibleIndices]);
+
+  // Expose read-only cache telemetry helper for automated testing (zero visible UI)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__studynestCacheStats = () => ({
+      ...getPdfCacheCounts(),
+      images: getEditorImageCacheSize(),
+    });
+  }, []);
+
+  // Immediately evict PDF bitmaps + cancel queued/in-flight renders outside exact live window, and pre-render in movement priority
   useEffect(() => {
     if (!file?.pdfBlobId) return;
-    evictPdfPagesOutsideWindow(file.pdfBlobId, currentPageIdx + 1, 3);
-    const nearbyIndices = [currentPageIdx + 1, currentPageIdx - 1, currentPageIdx + 2];
-    for (const ni of nearbyIndices) {
-      const pg = pages[ni];
-      if (pg?.pdfBlobId && pg.pdfPageNumber) {
-        void renderPdfPageToBitmap(
-          pg.pdfBlobId,
-          pg.pdfPageNumber,
-          pg.width,
-          pg.height,
-          settledZoom,
-          pg.rotationDeg ?? 0,
-          { priority: 2, allowLargerCached: true }
-        ).catch(() => undefined);
-      }
+    const keepPdfPages = new Set<number>();
+    for (const idx of liveWindowIndices) {
+      const pg = pages[idx];
+      if (pg?.pdfPageNumber) keepPdfPages.add(pg.pdfPageNumber);
     }
-  }, [file?.pdfBlobId, currentPageIdx, pages, settledZoom]);
+    evictPdfPagesOutsideWindow(file.pdfBlobId, keepPdfPages);
+
+    const ac = new AbortController();
+    if (isFastMoving) {
+      cancelPdfRendersOutsideWindow(file.pdfBlobId, new Set<number>());
+      const previewPg = pages[scrubPreviewIdx ?? currentPageIdx];
+      if (previewPg?.pdfBlobId && previewPg.pdfPageNumber) {
+        void loadCachedPageThumbnailUrl(previewPg.id);
+      }
+      return () => ac.abort();
+    }
+
+    const isSpread = readingMode === 'pageTurn' && isPageTurnSpread;
+    const ordered = orderWindowByPriority(
+      liveWindowIndices,
+      currentPageIdx,
+      scrollDirectionRef.current,
+      isSpread
+    );
+    const visibleSet = new Set(screenVisibleIndices);
+
+    for (const ni of ordered) {
+      const pg = pages[ni];
+      if (!pg?.pdfBlobId || !pg.pdfPageNumber) continue;
+      const priority = getWindowPageRenderPriority(ni, currentPageIdx, scrollDirectionRef.current, isSpread);
+      const isVisibleOnScreen = readingMode === 'pageTurn' ? true : visibleSet.has(ni);
+      const targetZoom = isVisibleOnScreen && settledZoom > 1.02 ? settledZoom : 1.0;
+      void renderPdfPageToBitmap(
+        pg.pdfBlobId,
+        pg.pdfPageNumber,
+        pg.width,
+        pg.height,
+        targetZoom,
+        pg.rotationDeg ?? 0,
+        { priority, signal: ac.signal, allowLargerCached: targetZoom <= 1.02 }
+      ).catch(() => undefined);
+    }
+
+    return () => {
+      ac.abort();
+    };
+  }, [
+    file?.pdfBlobId,
+    liveWindowIndices,
+    pages,
+    currentPageIdx,
+    scrubPreviewIdx,
+    isFastMoving,
+    readingMode,
+    isPageTurnSpread,
+    screenVisibleIndices,
+    settledZoom,
+  ]);
 
   const flushReadingPositionNow = useCallback(async () => {
     if (posSaveTimerRef.current) {
@@ -581,7 +851,7 @@ export const NotebookEditor: React.FC = () => {
     [flushPersistNow]
   );
 
-  // Ensure pending edits flush on unmount or pagehide
+  // Ensure pending edits flush and all cached bitmaps/proxies/timers release on unmount or pagehide
   useEffect(() => {
     const onUnload = () => {
       void flushPersistNow();
@@ -589,12 +859,23 @@ export const NotebookEditor: React.FC = () => {
     window.addEventListener('pagehide', onUnload);
     return () => {
       window.removeEventListener('pagehide', onUnload);
+      if (fastMoveTimerRef.current !== null) window.clearTimeout(fastMoveTimerRef.current);
+      if (scrubCommitTimerRef.current !== null) window.clearTimeout(scrubCommitTimerRef.current);
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+      if (posSaveTimerRef.current !== null) window.clearTimeout(posSaveTimerRef.current);
+      if (transformRafRef.current !== null) cancelAnimationFrame(transformRafRef.current);
+      if (inertiaRafRef.current !== null) cancelAnimationFrame(inertiaRafRef.current);
       void flushPersistNow();
+      releaseFilePdfResources(fileRef.current?.pdfBlobId);
+      clearEditorImageCache();
     };
   }, [flushPersistNow]);
 
   const handleCloseEditor = async () => {
+    const closingPdfBlobId = fileRef.current?.pdfBlobId;
     await flushPersistNow();
+    releaseFilePdfResources(closingPdfBlobId);
+    clearEditorImageCache();
     await closeEditor();
   };
 
@@ -618,6 +899,7 @@ export const NotebookEditor: React.FC = () => {
       if (nextMode === 'scroll') {
         requestAnimationFrame(() => scrollToPage(stayIdx, false));
       } else {
+        targetZoomRef.current = 1;
         setSettledZoom(1);
         setDisplayZoomPct(100);
       }
@@ -629,6 +911,9 @@ export const NotebookEditor: React.FC = () => {
     (nextIdx: number, opts?: { isJump?: boolean }) => {
       const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, nextIdx));
       const prev = currentPageIdxRef.current;
+      if (clamped !== prev) {
+        scrollDirectionRef.current = clamped > prev ? 1 : -1;
+      }
       if (opts?.isJump && Math.abs(clamped - prev) > 1) {
         setBackToPageIdx(prev);
       } else if (clamped === backToPageIdx) {
@@ -648,13 +933,80 @@ export const NotebookEditor: React.FC = () => {
       const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, targetIdx));
       const previousIdx = currentPageIdxRef.current;
       if (Math.abs(clamped - previousIdx) > 1) setBackToPageIdx(previousIdx);
+      if (clamped !== previousIdx) {
+        scrollDirectionRef.current = clamped > previousIdx ? 1 : -1;
+      }
       if (readingModeRef.current === 'pageTurn') {
         pageTurnStageRef.current?.turnToPage(clamped);
       } else {
-        scrollToPage(clamped, true);
+        scrollToPage(clamped, Math.abs(clamped - previousIdx) <= 2);
       }
     },
     [scrollToPage]
+  );
+
+  const commitPageSliderJump = useCallback(
+    (targetIdx: number) => {
+      if (scrubCommitTimerRef.current !== null) {
+        window.clearTimeout(scrubCommitTimerRef.current);
+        scrubCommitTimerRef.current = null;
+      }
+      const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, targetIdx));
+      isSliderDraggingRef.current = false;
+      setScrubPreviewIdx(null);
+      isFastMovingRef.current = false;
+      pagesCrossedSinceSettleRef.current = 0;
+      setIsFastMoving(false);
+      handleJumpToPage(clamped);
+    },
+    [handleJumpToPage]
+  );
+
+  const handlePageSliderInput = useCallback(
+    (nextPageNum: number) => {
+      const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, nextPageNum - 1));
+      const prev = currentPageIdxRef.current;
+      if (clamped !== prev) {
+        scrollDirectionRef.current = clamped > prev ? 1 : -1;
+      }
+      setScrubPreviewIdx(clamped);
+      if (!isFastMovingRef.current) {
+        isFastMovingRef.current = true;
+        setIsFastMoving(true);
+        if (fileRef.current?.pdfBlobId) {
+          cancelPdfRendersOutsideWindow(fileRef.current.pdfBlobId, new Set<number>());
+        }
+      }
+      if (pageCounterFastRef.current) {
+        pageCounterFastRef.current.textContent = `${clamped + 1}/${pagesRef.current.length}`;
+      }
+      if (editorStatusFastRef.current) {
+        editorStatusFastRef.current.textContent = `${clamped + 1} / ${pagesRef.current.length} · ${displayZoomPctRef.current}% · ${saveStatusRef.current}`;
+      }
+      if (readingModeRef.current === 'scroll') {
+        let targetTop = STAGE_PAD_TOP;
+        const curPages = pagesRef.current;
+        for (let i = 0; i < clamped; i++) {
+          targetTop += curPages[i].height + PAGE_STACK_GAP;
+        }
+        const cssScale = fitScaleRef.current * pzRef.current.zoom;
+        const bounds = getCurrentBounds(pzRef.current.zoom);
+        const targetTy = Math.min(bounds.maxTy, Math.max(bounds.minTy, -(targetTop - 12) * cssScale));
+        pzRef.current = { ...pzRef.current, ty: targetTy };
+        if (stageRef.current) {
+          stageRef.current.style.transform = `translate3d(${pzRef.current.tx.toFixed(2)}px, ${targetTy.toFixed(2)}px, 0) scale(${cssScale.toFixed(5)})`;
+        }
+      }
+      if (scrubCommitTimerRef.current !== null) {
+        window.clearTimeout(scrubCommitTimerRef.current);
+      }
+      if (!isSliderDraggingRef.current) {
+        scrubCommitTimerRef.current = window.setTimeout(() => {
+          commitPageSliderJump(clamped);
+        }, 70);
+      }
+    },
+    [commitPageSliderJump, getCurrentBounds]
   );
 
   const handleToggleBookmarkByPageId = useCallback(
@@ -699,19 +1051,29 @@ export const NotebookEditor: React.FC = () => {
       stopAnimations();
       let state = { tx: pzRef.current.tx, ty: pzRef.current.ty, vx, vy };
       let lastTime = performance.now();
+      const initSpeed = Math.hypot(vx, vy);
+      if (initSpeed >= 1.2) {
+        markFastScrollMotion(initSpeed, state.ty, state.ty + vy * 16, 220);
+      }
 
       const step = (now: number) => {
         const dt = now - lastTime;
         lastTime = now;
         const bounds = getCurrentBounds(pzRef.current.zoom);
+        const prevTy = state.ty;
         const res = stepInertiaAndBounce(state, dt, bounds);
         state = res.next;
         pzRef.current = { ...pzRef.current, tx: state.tx, ty: state.ty };
+        const stepSpeed = Math.abs(state.ty - prevTy) / Math.max(8, dt);
+        if (!res.settled && (stepSpeed >= 1.2 || isFastMovingRef.current)) {
+          markFastScrollMotion(stepSpeed, prevTy, state.ty, 160);
+        }
         syncDomTransformNow();
         if (!res.settled) {
           inertiaRafRef.current = requestAnimationFrame(step);
         } else {
           inertiaRafRef.current = null;
+          settleFastMoveNow();
           if (pzRef.current.zoom > 1.45) {
             setViewVersion((v) => v + 1);
           }
@@ -719,7 +1081,7 @@ export const NotebookEditor: React.FC = () => {
       };
       inertiaRafRef.current = requestAnimationFrame(step);
     },
-    [getCurrentBounds, stopAnimations, syncDomTransformNow]
+    [getCurrentBounds, markFastScrollMotion, settleFastMoveNow, stopAnimations, syncDomTransformNow]
   );
 
   const getViewLocalPt = (clientX: number, clientY: number) => {
@@ -772,10 +1134,8 @@ export const NotebookEditor: React.FC = () => {
       };
 
       pinchSessionRef.current = { prevMidX: midX, prevMidY: midY, prevDist: dist };
+      targetZoomRef.current = next.zoom;
       scheduleDomTransform();
-      if (zoomMenuBtnRef.current) {
-        zoomMenuBtnRef.current.textContent = `${Math.round(next.zoom * 100)}%`;
-      }
     }
   };
 
@@ -840,17 +1200,22 @@ export const NotebookEditor: React.FC = () => {
     }
 
     const now = performance.now();
+    const prevSampleT = sess.samples.length > 0 ? sess.samples[sess.samples.length - 1].t : now;
+    const stepVel = Math.hypot(dx, dy) / Math.max(8, now - prevSampleT);
     sess.samples.push({ x: pt.x, y: pt.y, t: now });
     if (sess.samples.length > 6) sess.samples.shift();
 
     const bounds = getCurrentBounds(pzRef.current.zoom);
+    const prevTy = pzRef.current.ty;
     const rawTx = pzRef.current.tx + dx;
-    const rawTy = pzRef.current.ty + dy;
+    const rawTy = prevTy + dy;
+    const nextTy = applyRubberBand(rawTy, bounds.minTy, bounds.maxTy, 72);
     pzRef.current = {
       ...pzRef.current,
       tx: applyRubberBand(rawTx, bounds.minTx, bounds.maxTx, 72),
-      ty: applyRubberBand(rawTy, bounds.minTy, bounds.maxTy, 72),
+      ty: nextTy,
     };
+    markFastScrollMotion(stepVel, prevTy, nextTy, 140);
     scheduleDomTransform();
   };
 
@@ -928,18 +1293,22 @@ export const NotebookEditor: React.FC = () => {
         scheduleZoomSettle();
       } else {
         const bounds = getCurrentBounds(pzRef.current.zoom);
+        const prevTy = pzRef.current.ty;
         const clamped = clampPanOffset(
           pzRef.current.tx - e.deltaX,
-          pzRef.current.ty - e.deltaY,
+          prevTy - e.deltaY,
           bounds
         );
+        const dt = Math.max(8, performance.now() - lastScrollSampleRef.current.t);
+        const wheelVel = Math.abs(clamped.ty - prevTy) / Math.min(dt, 40);
         pzRef.current = { ...pzRef.current, tx: clamped.tx, ty: clamped.ty };
+        markFastScrollMotion(wheelVel, prevTy, clamped.ty, 135);
         scheduleDomTransform();
       }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [fitScale, getCurrentBounds, scheduleDomTransform, scheduleZoomSettle, stopAnimations]);
+  }, [hasLoadedFile, readingMode, fitScale, getCurrentBounds, markFastScrollMotion, scheduleDomTransform, scheduleZoomSettle, stopAnimations]);
 
   // Commit page element mutations with Undo/Redo + IndexedDB persistence
   const handleCommitPageElements = useCallback(
@@ -2028,8 +2397,14 @@ export const NotebookEditor: React.FC = () => {
           className="min-w-0 flex-1 text-center rounded-xl py-0.5 hover:bg-black/5 dark:hover:bg-white/[0.06] transition"
         >
           <p className="text-[14px] font-semibold sn-text truncate">{file.title}</p>
-          <p data-testid="editor-status" className="text-[11px] sn-text-subtle tabular-nums whitespace-nowrap truncate">
-            {currentPageIdx + 1} / {pages.length} · {displayZoomPct}% · {saveStatus}
+          <p
+            data-testid="editor-status"
+            className="text-[11px] sn-text-subtle tabular-nums whitespace-nowrap truncate"
+          >
+            <span className={isFastMoving ? 'hidden' : ''}>
+              {`${(scrubPreviewIdx ?? currentPageIdx) + 1} / ${pages.length} · ${displayZoomPct}% · ${saveStatus}`}
+            </span>
+            <span ref={editorStatusFastRef} className={isFastMoving ? '' : 'hidden'} />
           </p>
         </button>
 
@@ -2230,10 +2605,12 @@ export const NotebookEditor: React.FC = () => {
                   aria-label="Zoom out"
                   onClick={() => {
                     if (readingMode === 'pageTurn') {
-                      const zoom = pageTurnStageRef.current?.getZoom() ?? settledZoom;
-                      pageTurnStageRef.current?.animateZoomTo(Math.max(PAN_ZOOM_MIN, zoom - 0.5));
+                      const nextZ = Math.max(PAN_ZOOM_MIN, targetZoomRef.current - 0.5);
+                      targetZoomRef.current = nextZ;
+                      setDisplayZoomPct(Math.round(nextZ * 100));
+                      pageTurnStageRef.current?.animateZoomTo(nextZ);
                     } else {
-                      animateZoomTo(Math.max(PAN_ZOOM_MIN, pzRef.current.zoom - 0.5));
+                      animateZoomTo(Math.max(PAN_ZOOM_MIN, targetZoomRef.current - 0.5));
                     }
                   }}
                   className="w-9 h-9 rounded-lg flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]"
@@ -2241,10 +2618,11 @@ export const NotebookEditor: React.FC = () => {
                   <ZoomOut className="w-4 h-4" />
                 </button>
                 <button
-                  ref={zoomMenuBtnRef}
                   type="button"
                   onClick={() => {
                     if (readingMode === 'pageTurn') {
+                      targetZoomRef.current = PAN_ZOOM_MIN;
+                      setDisplayZoomPct(100);
                       pageTurnStageRef.current?.resetZoom();
                     } else {
                       animateZoomTo(PAN_ZOOM_MIN);
@@ -2252,17 +2630,19 @@ export const NotebookEditor: React.FC = () => {
                   }}
                   className="text-[12px] font-medium sn-text tabular-nums px-2"
                 >
-                  {displayZoomPct}%
+                  {`${displayZoomPct}%`}
                 </button>
                 <button
                   type="button"
                   aria-label="Zoom in"
                   onClick={() => {
                     if (readingMode === 'pageTurn') {
-                      const zoom = pageTurnStageRef.current?.getZoom() ?? settledZoom;
-                      pageTurnStageRef.current?.animateZoomTo(Math.min(PAN_ZOOM_MAX, zoom + 0.5));
+                      const nextZ = Math.min(PAN_ZOOM_MAX, targetZoomRef.current + 0.5);
+                      targetZoomRef.current = nextZ;
+                      setDisplayZoomPct(Math.round(nextZ * 100));
+                      pageTurnStageRef.current?.animateZoomTo(nextZ);
                     } else {
-                      animateZoomTo(Math.min(PAN_ZOOM_MAX, pzRef.current.zoom + 0.5));
+                      animateZoomTo(Math.min(PAN_ZOOM_MAX, targetZoomRef.current + 0.5));
                     }
                   }}
                   className="w-9 h-9 rounded-lg flex items-center justify-center sn-text-muted hover:bg-black/5 dark:hover:bg-white/[0.08]"
@@ -2311,12 +2691,13 @@ export const NotebookEditor: React.FC = () => {
           onPdfCopyAreaToClipboard={handlePdfCopyAreaToClipboard}
           onChangePage={handleChangePageFromStage}
           onZoomSettled={(zoom, displayPct) => {
+            targetZoomRef.current = zoom;
             setSettledZoom(zoom);
             setDisplayZoomPct(displayPct);
             if (zoom > 1.45) setViewVersion((v) => v + 1);
           }}
           onZoomLivePct={(pct) => {
-            if (zoomMenuBtnRef.current) zoomMenuBtnRef.current.textContent = `${pct}%`;
+            setDisplayZoomPct(pct);
           }}
           onStageBackgroundClick={() => {
             setActivePopover(null);
@@ -2324,6 +2705,8 @@ export const NotebookEditor: React.FC = () => {
             setShowTextColorWheel(false);
             handleDoneEditing();
           }}
+          isPausedForFastMove={isFastMoving}
+          onSpreadModeChange={setIsPageTurnSpread}
         />
       ) : (
       /* 60fps CSS-Transformed Pan/Zoom Scroll Stage (no backdrop-blur over stage) */
@@ -2373,7 +2756,15 @@ export const NotebookEditor: React.FC = () => {
                   <VirtualizedPageSurface
                     page={pg}
                     pageIndex={idx}
-                    isWithinWindow={isPageWithinVirtualWindow(idx, currentPageIdx, 2)}
+                    isWithinWindow={liveWindowSet.has(idx)}
+                    isOnScreen={screenVisibleSet.has(idx)}
+                    isPausedForFastMove={isFastMoving}
+                    renderPriority={getWindowPageRenderPriority(
+                      idx,
+                      currentPageIdx,
+                      scrollDirectionRef.current,
+                      false
+                    )}
                     isCurrentPage={idx === currentPageIdx}
                     settledScale={fitScale * settledZoom}
                     settledRelativeZoom={settledZoom}
@@ -2714,7 +3105,7 @@ export const NotebookEditor: React.FC = () => {
         >
           <div
             data-testid="page-navigation-bar"
-            className="rounded-full sn-glass-strong px-2 py-1 shadow-xl flex items-center gap-1.5"
+            className="rounded-full sn-glass-strong px-2 py-1 shadow-xl flex items-center gap-1 sm:gap-1.5 max-w-[94vw]"
           >
             <button
               type="button"
@@ -2728,7 +3119,7 @@ export const NotebookEditor: React.FC = () => {
                   scrollToPage(currentPageIdx - 1, true);
                 }
               }}
-              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08] shrink-0"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -2738,10 +3129,45 @@ export const NotebookEditor: React.FC = () => {
               aria-label="Open page manager"
               data-testid="page-counter"
               onClick={() => setShowPageManager(true)}
-              className="h-7 min-w-[3.5rem] px-2.5 rounded-full sn-glass text-[11px] font-semibold sn-text tabular-nums flex items-center justify-center"
+              className="h-7 min-w-[3.25rem] px-2 rounded-full sn-glass text-[11px] font-semibold sn-text tabular-nums flex items-center justify-center shrink-0"
             >
-              {currentPageIdx + 1}/{pages.length}
+              <span className={isFastMoving ? 'hidden' : ''}>{`${(scrubPreviewIdx ?? currentPageIdx) + 1}/${pages.length}`}</span>
+              <span ref={pageCounterFastRef} className={isFastMoving ? '' : 'hidden'} />
             </button>
+
+            {pages.length > 1 && (
+              <input
+                type="range"
+                aria-label="Jump to page"
+                data-testid="page-slider"
+                min={1}
+                max={pages.length}
+                step={1}
+                value={(scrubPreviewIdx ?? currentPageIdx) + 1}
+                onPointerDown={() => {
+                  isSliderDraggingRef.current = true;
+                }}
+                onChange={(e) => {
+                  handlePageSliderInput(Number(e.target.value));
+                }}
+                onPointerUp={(e) => {
+                  commitPageSliderJump(Number((e.target as HTMLInputElement).value) - 1);
+                }}
+                onMouseUp={(e) => {
+                  commitPageSliderJump(Number((e.target as HTMLInputElement).value) - 1);
+                }}
+                onTouchEnd={(e) => {
+                  commitPageSliderJump(Number((e.target as HTMLInputElement).value) - 1);
+                }}
+                onPointerCancel={(e) => {
+                  commitPageSliderJump(Number((e.target as HTMLInputElement).value) - 1);
+                }}
+                onKeyUp={(e) => {
+                  commitPageSliderJump(Number((e.target as HTMLInputElement).value) - 1);
+                }}
+                className="w-24 sm:w-44 min-w-[76px] h-6 accent-amber-500 cursor-pointer shrink"
+              />
+            )}
 
             <button
               type="button"
@@ -2749,7 +3175,7 @@ export const NotebookEditor: React.FC = () => {
               title="Add page"
               data-testid="add-page-btn"
               onClick={handleAddPage}
-              className="w-8 h-8 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/[0.08] active:scale-95 transition"
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text hover:bg-black/5 dark:hover:bg-white/[0.08] active:scale-95 transition shrink-0"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -2766,7 +3192,7 @@ export const NotebookEditor: React.FC = () => {
                   scrollToPage(currentPageIdx + 1, true);
                 }
               }}
-              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08]"
+              className="w-8 h-8 rounded-full flex items-center justify-center sn-text disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/[0.08] shrink-0"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -2990,7 +3416,7 @@ export const NotebookEditor: React.FC = () => {
               onClick={() => {
                 const target = backToPageIdx;
                 setBackToPageIdx(null);
-                scrollToPage(target, true);
+                handleJumpToPage(target);
               }}
               className="h-8 px-3 rounded-full sn-glass-pill-active text-[11px] font-semibold flex items-center gap-1 shadow-lg hover:opacity-95 active:scale-95 transition"
             >

@@ -37,6 +37,14 @@ import {
   toggleDoubleTapZoom,
   zoomAroundViewportPoint,
 } from './panZoom';
+import {
+  computeClosestPageIndexForScrollOffset,
+  computeLivePageWindow,
+  computeScreenVisiblePageIndices,
+  isFastScrollVelocity,
+  orderWindowByPriority,
+  resolveEffectivePageRenderZoom,
+} from './livePageWindow';
 import { FONT_CHIPS } from './constants';
 import {
   classifyCameraError,
@@ -1126,7 +1134,7 @@ test('pageTurn reading mode defaults, spread geometry, and bounded visible windo
   assert.deepEqual(getDisplaySpreadSlots([2, 3], 'ltr'), { leftIdx: 2, rightIdx: 3 });
   assert.deepEqual(getDisplaySpreadSlots([2, 3], 'rtl'), { leftIdx: 3, rightIdx: 2 });
 
-  assert.deepEqual(getVisibleWindowIndices(5, 100, false), [4, 5, 6]);
+  assert.deepEqual(getVisibleWindowIndices(5, 100, false), [3, 4, 5, 6, 7]);
   assert.deepEqual(getVisibleWindowIndices(4, 100, true), [2, 3, 4, 5, 6, 7]);
 });
 
@@ -1293,10 +1301,50 @@ test('pageTurn turn direction, spring completion, lighting, and gesture arbitrat
   assert.equal(normalized.performanceMode, false);
 });
 
+test('livePageWindow computes exact 5-page and spread+-2 windows, priority order, viewport zoom scope, and fast scroll gating', () => {
+  // Exact 5 pages in middle of 300-page PDF (Scroll and single-page Turn)
+  assert.deepEqual(
+    computeLivePageWindow(150, 300, { readingMode: 'scroll', isSpread: false }),
+    [148, 149, 150, 151, 152]
+  );
+  assert.deepEqual(
+    computeLivePageWindow(0, 300, { readingMode: 'scroll', isSpread: false }),
+    [0, 1, 2]
+  );
+  assert.deepEqual(
+    computeLivePageWindow(299, 300, { readingMode: 'pageTurn', isSpread: false }),
+    [297, 298, 299]
+  );
+  // Two-page spread: visible spread [10, 11] + 2 pages on each side = 6 pages
+  assert.deepEqual(
+    computeLivePageWindow(11, 300, { readingMode: 'pageTurn', isSpread: true }),
+    [8, 9, 10, 11, 12, 13]
+  );
 
+  // Directional priority: active page first, next in travel direction second, backward next, outer last
+  assert.deepEqual(orderWindowByPriority([148, 149, 150, 151, 152], 150, 1, false), [150, 151, 152, 149, 148]);
+  assert.deepEqual(orderWindowByPriority([148, 149, 150, 151, 152], 150, -1, false), [150, 149, 148, 151, 152]);
+  assert.deepEqual(orderWindowByPriority([8, 9, 10, 11, 12, 13], 10, 1, true), [10, 11, 12, 13, 9, 8]);
 
+  // Screen viewport intersection for zoom scoping (only pages intersecting viewport render above 1x)
+  const samplePages = Array.from({ length: 10 }, () => ({ height: 1000 }));
+  // Zoom 2.5x positioned squarely inside page index 3 (top = 20 + 3 * 1024 = 3092)
+  const visibleAtZoom = computeScreenVisiblePageIndices(samplePages, -3200 * 2.5, 2.5, 900, 20, 24);
+  assert.deepEqual(visibleAtZoom, [3]);
+  assert.equal(resolveEffectivePageRenderZoom(2.5, true), 2.5);
+  assert.equal(resolveEffectivePageRenderZoom(2.5, false), 1.0);
+  assert.equal(resolveEffectivePageRenderZoom(1.0, true), 1.0);
 
+  // Active page resolution directly from scroll ty
+  assert.equal(computeClosestPageIndexForScrollOffset(samplePages, -20, 1.0, 900, 20, 24), 0);
+  assert.equal(computeClosestPageIndexForScrollOffset(samplePages, -(20 + 5 * 1024), 1.0, 900, 20, 24), 5);
+  assert.equal(computeClosestPageIndexForScrollOffset(samplePages, -20000, 1.0, 900, 20, 24), 9);
 
+  // Fast scroll detection pauses heavy renders during flicks and multi-page runs
+  assert.equal(isFastScrollVelocity(0.2, 0), false);
+  assert.equal(isFastScrollVelocity(1.5, 0), true);
+  assert.equal(isFastScrollVelocity(0.55, 2), true);
+});
 
 
 
