@@ -20,6 +20,7 @@ import {
   Highlighter,
   ImagePlus,
   Italic,
+  Layers,
   Minus,
   MoreHorizontal,
   MousePointerClick,
@@ -59,7 +60,10 @@ import {
 } from '../../lib/history';
 import {
   buildInsertedPage,
+  duplicatePageAt,
   insertPagesAt,
+  movePageBetween,
+  removePageAt,
 } from '../../lib/pageOperations';
 import { resolveFileReadingMode } from '../../lib/pageTurn';
 import {
@@ -98,7 +102,10 @@ import { useOverlayRegistration } from '../layout/PortalModal';
 import { ChooseNotebookPageSheet } from './ChooseNotebookPageSheet';
 import { ColorPickerPopover } from './ColorPickerPopover';
 import { ExportDocumentSheet } from './ExportDocumentSheet';
+import { InsertPageSheet } from './InsertPageSheet';
 import { PageTurnStage, type PageTurnStageHandle } from './PageTurnStage';
+import { PageManagerSheet } from './PageManagerSheet';
+import { runOnDeviceOCR } from './ocrService';
 import {
   evictPdfPagesOutsideWindow,
   extractPdfPageText,
@@ -130,6 +137,8 @@ export const NotebookEditor: React.FC = () => {
 
   const [readingMode, setReadingMode] = useState<ReadingMode>('scroll');
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
+  const [showPageManager, setShowPageManager] = useState(false);
+  const [insertAtIndex, setInsertAtIndex] = useState<number | null>(null);
   const [backToPageIdx, setBackToPageIdx] = useState<number | null>(null);
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -634,6 +643,39 @@ export const NotebookEditor: React.FC = () => {
     [backToPageIdx]
   );
 
+  const handleJumpToPage = useCallback(
+    (targetIdx: number) => {
+      const clamped = Math.max(0, Math.min(pagesRef.current.length - 1, targetIdx));
+      const previousIdx = currentPageIdxRef.current;
+      if (Math.abs(clamped - previousIdx) > 1) setBackToPageIdx(previousIdx);
+      if (readingModeRef.current === 'pageTurn') {
+        pageTurnStageRef.current?.turnToPage(clamped);
+      } else {
+        scrollToPage(clamped, true);
+      }
+    },
+    [scrollToPage]
+  );
+
+  const handleToggleBookmarkByPageId = useCallback(
+    (pageId: string) => {
+      const now = Date.now();
+      let bookmarked = false;
+      setPagesHistory((history) => {
+        const nextPages = history.present.map((page) => {
+          if (page.id !== pageId) return page;
+          bookmarked = !page.bookmarked;
+          return { ...page, bookmarked, updatedAt: now };
+        });
+        schedulePersistPages(nextPages);
+        return { ...history, present: nextPages };
+      });
+      triggerHaptic(6);
+      showToast(bookmarked ? 'Page bookmarked' : 'Bookmark removed');
+    },
+    [schedulePersistPages, showToast]
+  );
+
   // --- 60FPS Pointer-Event Pan, Pinch-to-Zoom, Inertia, Edge Bounce, Double-Tap ---
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchSessionRef = useRef<{
@@ -757,15 +799,13 @@ export const NotebookEditor: React.FC = () => {
     }
   };
 
-  // Single-pointer panning (Hand tool, middle mouse, or finger-when-palm-rejection-on)
+  // Single-pointer panning is explicit via the Hand tool; drawing tools accept finger input.
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 2) return;
     if (isGesturingRef.current || activeTouchesRef.current.size >= 2) return;
 
     const isMiddleMouse = e.button === 1;
-    const isSingleTouchNonDraw =
-      e.pointerType === 'touch' && (tool === 'pen' || tool === 'smartPen' || tool === 'eraser');
-    const canPan = tool === 'hand' || isMiddleMouse || isSingleTouchNonDraw;
+    const canPan = tool === 'hand' || isMiddleMouse;
 
     if (!canPan) return;
 
@@ -1479,6 +1519,240 @@ export const NotebookEditor: React.FC = () => {
     });
   };
 
+  const handleInsertPagesAt = (atIndex: number, inserted: StudyPage[]) => {
+    if (!file || inserted.length === 0) return;
+    const now = Date.now();
+    const insertIndex = Math.max(0, Math.min(pages.length, atIndex));
+    const nextPages = insertPagesAt(pages, insertIndex, inserted, now);
+    const nextFile: StudyFile = {
+      ...file,
+      pageIds: nextPages.map((page) => page.id),
+      updatedAt: now,
+    };
+    setFile(nextFile);
+    setPagesHistory((history) => pushHistory(history, nextPages));
+    schedulePersistPages(nextPages, nextFile);
+    setShowPageManager(false);
+    setInsertAtIndex(null);
+    requestAnimationFrame(() => {
+      if (readingModeRef.current === 'pageTurn') {
+        pageTurnStageRef.current?.turnToPage(insertIndex);
+      } else {
+        scrollToPage(insertIndex, true);
+      }
+    });
+  };
+
+  const handleRotatePage = (idx: number) => {
+    const source = pages[idx];
+    if (!file || !source) return;
+    const now = Date.now();
+    const rotatedPage: StudyPage = {
+      ...source,
+      width: source.height,
+      height: source.width,
+      rotationDeg: ((source.rotationDeg ?? 0) + 90) % 360,
+      elements: source.elements.map((element) =>
+        element.type === 'image' && !element.blobId.startsWith('blob-clip-')
+          ? {
+              ...element,
+              rotation: (element.rotation + 90) % 360,
+              x: Math.max(12, Math.min(Math.max(12, source.height - element.w - 12), Math.round((source.height - element.w) / 2))),
+              y: Math.max(12, Math.min(Math.max(12, source.width - element.h - 12), Math.round((source.width - element.h) / 2))),
+            }
+          : element
+      ),
+      updatedAt: now,
+    };
+    const nextPages = pages.map((page, index) => (index === idx ? rotatedPage : page));
+    setPagesHistory((history) => pushHistory(history, nextPages));
+    schedulePersistPages(nextPages);
+  };
+
+  const handleDuplicatePage = (idx: number) => {
+    if (!file || !pages[idx]) return;
+    const now = Date.now();
+    const nextPages = duplicatePageAt(
+      pages,
+      idx,
+      `pg-${crypto.randomUUID().slice(0, 8)}`,
+      `cp-${crypto.randomUUID().slice(0, 4)}`,
+      now
+    );
+    const nextFile: StudyFile = { ...file, pageIds: nextPages.map((page) => page.id), updatedAt: now };
+    setFile(nextFile);
+    setPagesHistory((history) => pushHistory(history, nextPages));
+    schedulePersistPages(nextPages, nextFile);
+    showToast(`Duplicated Page ${idx + 1}`);
+  };
+
+  const handleExtractPage = async (idx: number) => {
+    const source = pages[idx];
+    if (!file || !source) return;
+    try {
+      const now = Date.now();
+      const extractedFileId = `file-${crypto.randomUUID().slice(0, 8)}`;
+      const extractedPageId = `pg-${crypto.randomUUID().slice(0, 8)}`;
+      let clonedPdfBlobId: string | undefined;
+      if (source.pdfBlobId) {
+        const pdfBlob = await loadBlob(source.pdfBlobId);
+        if (pdfBlob) {
+          clonedPdfBlobId = `blob-pdf-${crypto.randomUUID().slice(0, 8)}`;
+          await saveBlob(clonedPdfBlobId, pdfBlob);
+        }
+      }
+      let clonedBgBlobId: string | undefined;
+      if (source.bgImageBlobId) {
+        const bgBlob = await loadBlob(source.bgImageBlobId);
+        if (bgBlob) {
+          clonedBgBlobId = `blob-bg-${crypto.randomUUID().slice(0, 8)}`;
+          await saveBlob(clonedBgBlobId, bgBlob);
+        }
+      }
+      const clonedElements = await Promise.all(
+        source.elements.map(async (element) => {
+          if (element.type === 'image') {
+            const imageBlob = await loadBlob(element.blobId);
+            if (imageBlob) {
+              const nextImageBlobId = `blob-img-${crypto.randomUUID().slice(0, 8)}`;
+              await saveBlob(nextImageBlobId, imageBlob);
+              return { ...element, id: `${element.id}-ext`, blobId: nextImageBlobId };
+            }
+          }
+          return { ...element, id: `${element.id}-ext` };
+        })
+      );
+      const extractedPage: StudyPage = {
+        ...source,
+        id: extractedPageId,
+        fileId: extractedFileId,
+        order: 0,
+        pdfBlobId: clonedPdfBlobId,
+        bgImageBlobId: clonedBgBlobId,
+        elements: clonedElements,
+        pdfAnnotations: (source.pdfAnnotations ?? []).map((annotation) => ({
+          ...annotation,
+          id: `${annotation.id}-ext`,
+        })),
+        updatedAt: now,
+      };
+      const extractedFile: StudyFile = {
+        id: extractedFileId,
+        projectId: file.projectId,
+        topicId: file.topicId,
+        title: `${file.title} (Page ${idx + 1})`,
+        kind: source.pdfPageNumber ? 'pdf' : file.kind === 'photo' ? 'photo' : 'notebook',
+        archived: false,
+        pageIds: [extractedPageId],
+        activePageId: extractedPageId,
+        pdfBlobId: clonedPdfBlobId,
+        originalBlobId: clonedPdfBlobId,
+        originalFormat: source.pdfPageNumber ? 'pdf' : 'notebook',
+        dominantColorHex: file.dominantColorHex,
+        template: source.template,
+        paperColor: source.paperColor,
+        sizeId: source.sizeId,
+        lastOpenedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.transaction('rw', [db.files, db.pages], async () => {
+        await db.pages.put(extractedPage);
+        await db.files.put(extractedFile);
+      });
+      await useAppStore.getState().refreshAll();
+      showToast(`Extracted Page ${idx + 1} as "${extractedFile.title}"`);
+    } catch {
+      showToast('Failed to extract page');
+    }
+  };
+
+  const handleDeletePage = (idx: number) => {
+    if (!file || pages.length <= 1) return;
+    const nextPages = removePageAt(pages, idx);
+    const nextFile: StudyFile = {
+      ...file,
+      pageIds: nextPages.map((page) => page.id),
+      updatedAt: Date.now(),
+    };
+    setFile(nextFile);
+    setPagesHistory((history) => pushHistory(history, nextPages));
+    schedulePersistPages(nextPages, nextFile);
+    setCurrentPageIdx((current) => Math.min(current, nextPages.length - 1));
+    showToast(`Removed Page ${idx + 1} (tap Undo to restore)`);
+  };
+
+  const handleMovePage = (fromIdx: number, toIdx: number) => {
+    if (!file || toIdx < 0 || toIdx >= pages.length) return;
+    const nextPages = movePageBetween(pages, fromIdx, toIdx);
+    const nextFile: StudyFile = {
+      ...file,
+      pageIds: nextPages.map((page) => page.id),
+      updatedAt: Date.now(),
+    };
+    setFile(nextFile);
+    setPagesHistory((history) => pushHistory(history, nextPages));
+    schedulePersistPages(nextPages, nextFile);
+  };
+
+  const handleRunOcrOnPage = async (page: StudyPage) => {
+    let sourceCanvas: HTMLCanvasElement | null = null;
+    try {
+      if (page.pdfBlobId && page.pdfPageNumber) {
+        const entry = await renderPdfPageToBitmap(
+          page.pdfBlobId,
+          page.pdfPageNumber,
+          page.width,
+          page.height,
+          1.5,
+          page.rotationDeg ?? 0
+        );
+        if (entry) {
+          sourceCanvas = document.createElement('canvas');
+          sourceCanvas.width = entry.width;
+          sourceCanvas.height = entry.height;
+          sourceCanvas.getContext('2d')?.drawImage(entry.bitmap, 0, 0);
+        }
+      } else {
+        const primaryImage = page.elements.find((element): element is ImageElement => element.type === 'image');
+        const targetBlobId = page.bgImageBlobId ?? primaryImage?.blobId;
+        if (targetBlobId) {
+          const imageBlob = await loadBlob(targetBlobId);
+          if (imageBlob) {
+            const bitmap = await createImageBitmap(imageBlob);
+            try {
+              const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+              sourceCanvas = document.createElement('canvas');
+              sourceCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
+              sourceCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
+              sourceCanvas.getContext('2d')?.drawImage(bitmap, 0, 0, sourceCanvas.width, sourceCanvas.height);
+            } finally {
+              bitmap.close();
+            }
+          }
+        }
+      }
+      if (!sourceCanvas) {
+        showToast('Add or scan a page image to run OCR');
+        return;
+      }
+      const text = await runOnDeviceOCR(sourceCanvas);
+      const nextPages = pages.map((current) =>
+        current.id === page.id ? { ...current, ocrText: text, updatedAt: Date.now() } : current
+      );
+      setPagesHistory((history) => ({ ...history, present: nextPages }));
+      schedulePersistPages(nextPages);
+      showToast(text ? 'OCR text indexed for search' : 'No text detected');
+    } catch {
+      showToast('OCR requires cached language data or connectivity');
+    } finally {
+      if (sourceCanvas) {
+        sourceCanvas.width = 0;
+        sourceCanvas.height = 0;
+      }
+    }
+  };
+
   const handleOpenExportSheet = (tryShare = false) => {
     if (!file) return;
     setShowMoreMenu(false);
@@ -1746,12 +2020,18 @@ export const NotebookEditor: React.FC = () => {
           <ArrowLeft className="w-5 h-5" />
         </button>
 
-        <div className="min-w-0 flex-1 text-center rounded-xl py-0.5">
+        <button
+          type="button"
+          aria-label="Open page manager"
+          data-testid="page-manager-title-btn"
+          onClick={() => setShowPageManager(true)}
+          className="min-w-0 flex-1 text-center rounded-xl py-0.5 hover:bg-black/5 dark:hover:bg-white/[0.06] transition"
+        >
           <p className="text-[14px] font-semibold sn-text truncate">{file.title}</p>
           <p data-testid="editor-status" className="text-[11px] sn-text-subtle tabular-nums whitespace-nowrap truncate">
             {currentPageIdx + 1} / {pages.length} · {displayZoomPct}% · {saveStatus}
           </p>
-        </div>
+        </button>
 
         <div className="flex items-center gap-0.5 relative">
           <div
@@ -1808,6 +2088,15 @@ export const NotebookEditor: React.FC = () => {
           </button>
           <button
             type="button"
+            aria-label="Page manager"
+            data-testid="page-manager-btn"
+            onClick={() => setShowPageManager(true)}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center sn-text-muted hover:opacity-90 hover:bg-black/5 dark:hover:bg-white/[0.08]"
+          >
+            <Layers className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             aria-label="More editor actions"
             data-testid="more-editor-actions-btn"
             onClick={() => {
@@ -1848,6 +2137,18 @@ export const NotebookEditor: React.FC = () => {
               >
                 <Share2 className="w-4 h-4 text-sky-500" />
                 Share…
+              </button>
+              <button
+                type="button"
+                data-testid="menu-insert-page-btn"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  setInsertAtIndex(currentPageIdx + 1);
+                }}
+                className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] sn-text hover:bg-black/5 dark:hover:bg-white/[0.08]"
+              >
+                <Layers className="w-4 h-4 text-amber-500" />
+                Insert page here…
               </button>
               <button
                 type="button"
@@ -1991,7 +2292,7 @@ export const NotebookEditor: React.FC = () => {
           activeColor={activeColor}
           penWidth={penWidth}
           smartPen={smartPen}
-          fingerDraws={false}
+          fingerDraws
           selectedIds={selectedIds}
           editingTextId={editingTextId}
           onSelectIds={setSelectedIds}
@@ -2083,7 +2384,7 @@ export const NotebookEditor: React.FC = () => {
                     activeColor={activeColor}
                     penWidth={penWidth}
                     smartPen={smartPen}
-                    fingerDraws={false}
+                    fingerDraws
                     selectedIds={selectedIds}
                     editingTextId={editingTextId}
                     onSelectIds={setSelectedIds}
@@ -2405,7 +2706,7 @@ export const NotebookEditor: React.FC = () => {
       )}
 
       {/* Floating Tool Popover + Shape/Stroke Edit Inspector + Bottom Glass Pill */}
-      {!activeFormatTarget && !pendingSheetItem && !showExportSheet && (
+      {!activeFormatTarget && !pendingSheetItem && !showPageManager && insertAtIndex === null && !showExportSheet && (
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
@@ -2432,12 +2733,15 @@ export const NotebookEditor: React.FC = () => {
               <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <div
+            <button
+              type="button"
+              aria-label="Open page manager"
               data-testid="page-counter"
+              onClick={() => setShowPageManager(true)}
               className="h-7 min-w-[3.5rem] px-2.5 rounded-full sn-glass text-[11px] font-semibold sn-text tabular-nums flex items-center justify-center"
             >
               {currentPageIdx + 1}/{pages.length}
-            </div>
+            </button>
 
             <button
               type="button"
@@ -2755,6 +3059,39 @@ export const NotebookEditor: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ErrorBoundary variant="screen" screenName="Page Manager" resetKey={showPageManager}>
+        <PageManagerSheet
+          open={showPageManager}
+          pages={pages}
+          currentPageIndex={currentPageIdx}
+          onClose={() => setShowPageManager(false)}
+          onJumpToPage={handleJumpToPage}
+          onToggleBookmark={(idx) => {
+            const page = pages[idx];
+            if (page) handleToggleBookmarkByPageId(page.id);
+          }}
+          onRequestInsertAt={setInsertAtIndex}
+          onDuplicatePage={handleDuplicatePage}
+          onRotatePage={handleRotatePage}
+          onExtractPage={handleExtractPage}
+          onDeletePage={handleDeletePage}
+          onMovePage={handleMovePage}
+          onRunOcrPage={handleRunOcrOnPage}
+        />
+      </ErrorBoundary>
+
+      <ErrorBoundary variant="screen" screenName="Insert Page" resetKey={insertAtIndex !== null}>
+        <InsertPageSheet
+          open={insertAtIndex !== null}
+          fileId={file.id}
+          insertAtIndex={insertAtIndex ?? pages.length}
+          pages={pages}
+          onClose={() => setInsertAtIndex(null)}
+          onInsertPages={handleInsertPagesAt}
+          onDuplicatePageAt={handleDuplicatePage}
+        />
+      </ErrorBoundary>
 
       <ErrorBoundary variant="screen" screenName="Export Document" resetKey={showExportSheet}>
         <ExportDocumentSheet

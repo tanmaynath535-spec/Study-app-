@@ -1184,6 +1184,21 @@ test('pageTurn turn direction, spring completion, lighting, and gesture arbitrat
   );
   assert.equal(
     classifyPageTurnGesture({
+      tool: 'smartPen',
+      pointerType: 'touch',
+      fingerDraws: true,
+      zoom: 1,
+      localX: 200,
+      viewportWidth: 390,
+      hitInteractiveItem: false,
+      atLeftPanLimit: true,
+      atRightPanLimit: true,
+      swipeDx: -40,
+    }),
+    'draw_or_edit'
+  );
+  assert.equal(
+    classifyPageTurnGesture({
       tool: 'pen',
       pointerType: 'pen',
       fingerDraws: false,
